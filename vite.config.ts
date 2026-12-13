@@ -9,7 +9,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       includeAssets: ['icon-192.png', 'icon-512.png', 'apple-touch-icon.png'],
-      workbox: { globPatterns: ['**/*.{js,css,html,png,webmanifest}'] },
+      workbox: { globPatterns: ['**/*.{js,css,html,png,webmanifest,woff2}'] },
       manifest: {
         name: 'Reklamsız',
         short_name: 'Reklamsız',

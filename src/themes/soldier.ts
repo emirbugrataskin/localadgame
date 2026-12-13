@@ -3,10 +3,11 @@ import type { Theme } from './theme';
 export const soldier: Theme = {
   id: 'soldier',
   name: 'Asker',
-  desc: 'Sade asker birliği, mutant sürüleri.',
-  ui: { accent: '#ffb629', accent2: '#3fa7ff', ink: '#14202b' },
+  desc: 'Asker birliği salgın sürüsüne karşı: zombiler, tazılar, dev mutantlar.',
+  ui: { accent: '#ffb629', accent2: '#3fa7ff', ink: '#1a1d14', display: '"Big Shoulders Stencil Display"', text: '"Saira Condensed"', num: '"Big Shoulders Display"', caps: true },
   unitsName: 'asker',
-  enemyNames: { grunt: 'Mutant', runner: 'Koşucu', brute: 'Dev', bomber: 'Bombacı', boss: 'Sürü Lideri' },
+  guardName: 'Zırhlı',
+  enemyNames: { grunt: 'Zombi', runner: 'Tazı', brute: 'Dev Mutant', bomber: 'Kimyacı', boss: 'Sürü Lideri' },
   weapons: [
     { name: 'Tabanca', len: 0.28, color: '#2b2f36', tip: '#555c66', bullet: { kind: 'tracer', color: '#ffe9a3', glow: '#ffb629', len: 0.9, w: 0.07 } },
     { name: 'Tüfek', len: 0.5, color: '#2b2f36', tip: '#6b4a2b', bullet: { kind: 'tracer', color: '#fff3c4', glow: '#ff9d2e', len: 1.4, w: 0.08 } },
@@ -20,12 +21,17 @@ export const soldier: Theme = {
     head: 'helmet', headColor: '#4d6630', headAccent: '#6f8f45', body: 'trim', weapon: 'gun',
   },
   enemies: {
-    grunt: { body: '#7fae5a', dark: '#567a3b', belly: '#a5cc7d', eye: '#fff36b', size: 1, wide: 1, rags: '#6b5a48' },
-    runner: { body: '#d9a441', dark: '#a8752a', belly: '#edc878', eye: '#ffffff', size: 0.92, wide: 0.82, ears: true },
-    brute: { body: '#8d5aa8', dark: '#5f3a78', belly: '#b085c7', eye: '#ffd84a', size: 1.9, wide: 1.25, spikes: '#e8e2d0', tusks: true },
-    bomber: { body: '#d9574a', dark: '#9c352b', belly: '#ef8a7c', eye: '#ffffff', size: 1.1, wide: 1.05, bomb: '#2a2a30' },
-    boss: { body: '#4a5568', dark: '#2a303d', belly: '#6c7a92', eye: '#ff4d4d', size: 3.6, wide: 1.3, horns: '#e8e2d0', spikes: '#e8e2d0', tusks: true, crown: '#ffc83d' },
+    grunt: { shape: 'zombie', body: '#9db3a6', dark: '#586a63', belly: '#b9cbbd', eye: '#f6f1cf', size: 1, wide: 1, cloth: '#c4b89a', hair: '#3a2f2a' },
+    runner: { shape: 'hound', body: '#a8685a', dark: '#6e4038', belly: '#d09a88', eye: '#ffe14a', size: 0.95, wide: 1, spikes: '#ece5d0' },
+    brute: { shape: 'hulk', body: '#8f74a8', dark: '#5c4874', belly: '#b39ac8', eye: '#ffd84a', size: 1.35, wide: 1, cloth: '#3d4a5c', spikes: '#ece5d0', tusks: true },
+    bomber: { shape: 'zombie', body: '#e8c62e', dark: '#a8891a', belly: '#f2dc6a', eye: '#ffffff', size: 1.08, wide: 1.05, cloth: '#e8c62e', mask: '#22303a', bomb: '#3f8f52' },
+    boss: {
+      shape: 'hulk', body: '#5d6676', dark: '#353b48', belly: '#7e899c', eye: '#ff4d4d', size: 2.5, wide: 1.05, cloth: '#272c36',
+      spikes: '#ece5d0', horns: '#ece5d0', tusks: true, glow: '#ff6a2e',
+    },
   },
+  guard: { kind: 'heavy', body: '#566540', dark: '#343f26', accent: '#ffb629', glow: '#ffd98a' },
+  barricade: { kind: 'sandbag', c1: '#c2ad80', c2: '#93805a', c3: '#5a6a3a' },
   crate: { kind: 'box', c1: '#6d7f45', c2: '#4b5a2d', c3: '#f2e3a0' },
   barrel: { kind: 'barrel', c1: '#d13b2e', c2: '#8f231a', c3: '#ffd23d' },
   biomes: [

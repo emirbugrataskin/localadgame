@@ -205,6 +205,24 @@ export class GameAudio {
     for (let i = 0; i < 3; i++) this.tone(this.sfxBus, 'sawtooth', 110, 104, 0.3, 0.22, i * 0.36);
   }
 
+  /** A lane is about to be struck. */
+  alarm(): void {
+    if (!this.ok('alarm', 0.3)) return;
+    for (let i = 0; i < 3; i++) this.tone(this.sfxBus, 'square', 880, 660, 0.13, 0.16, i * 0.17);
+  }
+
+  slam(): void {
+    if (!this.ok('slam', 0.2)) return;
+    this.noise(this.sfxBus, 'lowpass', 1400, 60, 0.7, 0.6);
+    this.tone(this.sfxBus, 'sine', 90, 28, 0.6, 0.55);
+  }
+
+  /** Something bounced off armour or a shield. */
+  clang(): void {
+    if (!this.ok('clang', 0.09)) return;
+    this.tone(this.sfxBus, 'triangle', 1500 + Math.random() * 300, 900, 0.07, 0.07);
+  }
+
   win(): void {
     if (!this.ok('end', 0.5)) return;
     const root = midi(this.theme.root + 24);

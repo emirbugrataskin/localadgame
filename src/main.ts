@@ -2,7 +2,7 @@ import './ui/style.css';
 import { registerSW } from 'virtual:pwa-register';
 import { GameAudio } from './audio/audio';
 import { randomSeed } from './core/rng';
-import { UPGRADES, exportCode, freshSave, importCode, loadSave, storeSave, upgradeCost, world, type Save } from './core/save';
+import { UPGRADES, exportCode, freshSave, importCode, loadSave, storeSave, trackOf, upgradeCost, type Save } from './core/save';
 import { getLevel } from './gen/cache';
 import { UNLOCKS, isBossLevel, tierUnlockLevel } from './gen/level';
 import { Fx } from './render/fx';
@@ -10,7 +10,7 @@ import { GATE_COLORS, Renderer, opCaption, opText, rewardText } from './render/r
 import { buildSprites } from './render/sprites';
 import { botSteer } from './sim/bot';
 import { Sim } from './sim/sim';
-import { BASE_SOLDIERS, DT, ROAD_HALF, type LevelDef, type SimCfg, type SimEvent } from './sim/types';
+import { BASE_SOLDIERS, DT, ROAD_HALF, type GameMode, type LevelDef, type SimCfg, type SimEvent } from './sim/types';
 import { THEMES, themeById } from './themes';
 import type { Theme } from './themes/theme';
 
@@ -34,7 +34,7 @@ type Mode = 'menu' | 'card' | 'play' | 'pause' | 'ending' | 'result';
 let mode: Mode = 'menu';
 let sim: Sim | null = null;
 let demo = true;
-let levelN = world(save).level;
+let levelN = trackOf(save).level;
 let aim = 0;
 let keyDir = 0;
 let endTimer = 0;
@@ -45,25 +45,55 @@ let time = 0;
 let autoPlay = false; // debug: let the bot steer a real level
 let timeScale = 1; // debug: fast-forward
 
-const INTROS: Record<number, string> = {
-  [UNLOCKS.sub]: 'Eksi kapılar ve sandıklar. Sandığı vurup kır, içindekini al.',
-  [UNLOCKS.runner]: 'Koşucular: hızlı gelirler, erken vur.',
-  [UNLOCKS.mul]: 'Çarpan kapıları: ×2 mi, artı mı? Ordun büyüdükçe çarpan kazanır.',
-  5: 'Boss bölümü. Birlik durur; lider düşene kadar ateş et.',
-  [UNLOCKS.barrel]: 'Patlayıcı variller ve güç kapıları: atış hızı ve hasar.',
-  [UNLOCKS.hold]: 'Savunma bölgesi: birlik yavaşlar, dalgalar üstüne koşar.',
-  [UNLOCKS.brute]: 'İri düşmanlar: yavaş ama dayanıklı. Ateşi üstlerine topla.',
-  [UNLOCKS.grow]: 'Büyüyen kapılar: kapıya ateş ettikçe değeri artar.',
-  [UNLOCKS.moving]: 'Hareketli kapılar: doğru kapıyı yakala.',
-  [UNLOCKS.bomber]: 'Bombacılar: patlayınca yanındakilere de zarar verir.',
+const MODE_NAME: Record<GameMode, string> = { attack: 'Saldırı', defense: 'Savunma' };
+const MODE_DESC: Record<GameMode, string> = { attack: 'Koş, kapıyı seç, yolu aç', defense: 'Barikatı tut, dalgaları kır' };
+
+const ICON = {
+  star: '<svg viewBox="0 0 24 24"><path d="M12 2l3 6.6 7.2.8-5.4 4.9 1.6 7.1L12 17.8 5.6 21.4l1.6-7.1L1.8 9.4 9 8.6z"/></svg>',
+  left: '<svg viewBox="0 0 24 24"><path d="M16 3L7 12l9 9" fill="none" stroke="currentColor" stroke-width="4.5"/></svg>',
+  right: '<svg viewBox="0 0 24 24"><path d="M8 3l9 9-9 9" fill="none" stroke="currentColor" stroke-width="4.5"/></svg>',
+  medal: '<svg class="medal" viewBox="0 0 24 24"><path d="M6 1h5l2 7-4 2zM18 1h-5l-2 7 4 2z"/><circle class="disc" cx="12" cy="15" r="7.5"/><path class="em" d="M12 10.4l1.4 2.9 3.2.4-2.4 2.2.6 3.2-2.8-1.6-2.8 1.6.6-3.2-2.4-2.2 3.2-.4z"/></svg>',
 };
 
-function introFor(n: number): string {
+/** One-time explanations, shown on the card before the level that needs them. */
+interface Intro {
+  key: string;
+  n: number;
+  mode?: GameMode;
+  text: (t: Theme) => string;
+}
+const INTROS: Intro[] = [
+  { key: 'def', n: 1, mode: 'defense', text: () => 'Savunma: birlik barikatta durur. Düşman dalga dalga gelir; kapılar ve sandıklar bantla sana doğru kayar.' },
+  { key: 'sub', n: UNLOCKS.sub, text: () => 'Eksi kapılar ve sandıklar. Sandığı vurup kır, içindekini al.' },
+  { key: 'runner', n: UNLOCKS.runner, text: (t) => `${t.enemyNames.runner}: hızlı gelir, erken vur.` },
+  { key: 'mul', n: UNLOCKS.mul, text: () => 'Çarpan kapıları: ×2 mi, artı mı? Ordun büyüdükçe çarpan kazanır.' },
+  {
+    key: 'boss', n: 5,
+    text: (t) => `${t.enemyNames.boss}: kırmızı şerit yanınca oradan çık, yoksa birliğin beşte biri gider. Her evrede korumaları gelir; onlar düşmeden kalkanı inmez.`,
+  },
+  { key: 'barrel', n: UNLOCKS.barrel, text: () => 'Patlayıcılar ve güç kapıları: atış hızı ve hasar.' },
+  { key: 'brute', n: UNLOCKS.brute, text: (t) => `${t.enemyNames.brute}: yavaş ama dayanıklı. Ateşi üstüne topla.` },
+  {
+    key: 'guard', n: UNLOCKS.guard,
+    text: (t) => `Kafesteki ${t.guardName}: kafes sandıktan çok daha sağlam. Kırarsan yanına geçer; önce o hasar alır, ateş gücün artar.`,
+  },
+  { key: 'grow', n: UNLOCKS.grow, text: () => 'Büyüyen kapılar: kapıya ateş ettikçe değeri artar.' },
+  { key: 'moving', n: UNLOCKS.moving, text: () => 'Kayan kapılar: ikisi birlikte kayar, doğru olanın altına gir.' },
+  { key: 'bomber', n: UNLOCKS.bomber, text: (t) => `${t.enemyNames.bomber}: patlayınca yanındakilere de zarar verir.` },
+];
+
+function introFor(n: number, gm: GameMode): string {
   const parts: string[] = [];
-  if (INTROS[n]) parts.push(INTROS[n]);
+  const mark = (key: string, text: string): void => {
+    if (save.seen.includes(key)) return;
+    save.seen.push(key);
+    parts.push(text);
+  };
+  for (const i of INTROS) if (i.n === n && (!i.mode || i.mode === gm)) mark(i.key, i.text(theme));
   for (let t = 2; t <= theme.weapons.length; t++) {
-    if (tierUnlockLevel(t) === n) parts.push(`Yeni silah sandıklarda: ${theme.weapons[t - 1].name}.`);
+    if (tierUnlockLevel(t) === n) mark(`w${t}`, `Yeni silah sandıklarda: ${theme.weapons[t - 1].name}.`);
   }
+  if (parts.length) persist();
   return parts.join(' ');
 }
 
@@ -72,15 +102,26 @@ function simCfg(): SimCfg {
     startSoldiers: BASE_SOLDIERS + save.up.sol,
     dmgMul: 1 + 0.04 * save.up.dmg,
     rateMul: 1 + 0.03 * save.up.rate,
+    guard: save.up.guard,
+    tierBonus: save.up.arsenal,
   };
 }
 
 function applyTheme(): void {
   theme = themeById(save.theme);
-  const s = document.documentElement.style;
+  const root = document.documentElement;
+  root.dataset.theme = theme.id;
+  const s = root.style;
   s.setProperty('--accent', theme.ui.accent);
   s.setProperty('--accent2', theme.ui.accent2);
   s.setProperty('--ink', theme.ui.ink);
+  s.setProperty('--display', theme.ui.display);
+  s.setProperty('--num', theme.ui.num);
+  s.setProperty('--text', theme.ui.text);
+  // The canvas only uses a font once it has loaded; ask for both up front.
+  void document.fonts?.load(`800 20px ${theme.ui.display}`, 'ĞİŞ 0123');
+  void document.fonts?.load(`800 20px ${theme.ui.num}`, '0123');
+  void document.fonts?.load(`600 16px ${theme.ui.text}`, 'ĞİŞ 0123');
   renderer.setTheme(theme);
   audio.setTheme(theme.audio);
 }
@@ -90,7 +131,11 @@ function persist(): void {
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-const starsHtml = (n: number, cls = ''): string => `<div class="stars ${cls}">${[1, 2, 3].map((i) => (i <= n ? '<b>★</b>' : '★')).join('')}</div>`;
+const starsHtml = (n: number, cls = ''): string =>
+  `<div class="stars ${cls}">${[1, 2, 3].map((i) => ICON.star.replace('<svg', i <= n ? '<svg class="on"' : '<svg')).join('')}</div>`;
+const wallet = (): string => `<div class="row"><div class="pill cut n"><i class="coin"></i><span>${save.coins}</span></div>
+  <div class="pill cut n">${ICON.medal}<span>${save.medals}</span></div></div>`;
+const biomeName = (n: number, gm: GameMode): string => theme.biomes[(Math.floor((n - 1) / 10) + (gm === 'defense' ? 2 : 0)) % theme.biomes.length].name;
 
 // ------------------------------------------------------------------ screens
 
@@ -104,7 +149,7 @@ function show(html: string, solid = false): void {
 function startDemo(): void {
   demo = true;
   fx.clear();
-  sim = new Sim(getLevel(save.seed, Math.min(levelN, world(save).level)), simCfg());
+  sim = new Sim(getLevel(save.seed, Math.min(levelN, trackOf(save).level), save.mode), simCfg());
 }
 
 function showMenu(): void {
@@ -112,134 +157,146 @@ function showMenu(): void {
   hud.hidden = true;
   card.hidden = true;
   audio.setMusic('menu');
-  const w = world(save);
-  if (levelN > w.level) levelN = w.level;
-  if (!demo || !sim || sim.def.n !== levelN || sim.def.seed !== save.seed) startDemo();
-  const st = w.stars[levelN - 1] ?? 0;
-  const biome = theme.biomes[Math.floor((levelN - 1) / 10) % theme.biomes.length].name;
-  const sub = [biome, isBossLevel(levelN) ? 'BOSS' : '', levelN < w.level ? 'tekrar' : ''].filter(Boolean).join(' · ');
+  const tr = trackOf(save);
+  if (levelN > tr.level) levelN = tr.level;
+  if (!demo || !sim || sim.def.n !== levelN || sim.def.seed !== save.seed || sim.def.mode !== save.mode) startDemo();
+  const st = tr.stars[levelN - 1] ?? 0;
+  const sub = [esc(biomeName(levelN, save.mode)), isBossLevel(levelN) ? '<em>Boss</em>' : '', levelN < tr.level ? 'tekrar' : ''].filter(Boolean).join(' · ');
+  const tabs = (['attack', 'defense'] as GameMode[]).map((m) => `<button class="mode cut ${m === save.mode ? 'on' : ''}" data-act="mode" data-id="${m}">
+      <b class="d">${MODE_NAME[m]}</b><span>Bölüm ${trackOf(save, m).level}</span><span>${MODE_DESC[m]}</span></button>`).join('');
   show(`
     <div class="row spread">
-      <div class="coin-pill"><i class="coin"></i><span>${save.coins}</span></div>
-      <div class="foot" style="margin:0">Dünya: ${esc(save.seed)}</div>
+      ${wallet()}
+      <div class="world">Dünya<b>${esc(save.seed)}</b></div>
     </div>
-    <h1 class="title">REKLAM<span>SIZ</span></h1>
-    <p class="tagline">Reklamdaki oyun. Bu sefer gerçekten oynanıyor.</p>
-    <div class="level-pick">
-      <div class="row">
-        <button class="arrow" data-act="prev" ${levelN <= 1 ? 'disabled' : ''} aria-label="Önceki bölüm">◀</button>
-        <div class="grow">
-          <div class="num">BÖLÜM ${levelN}</div>
-          <div class="sub">${esc(sub)}</div>
-          ${starsHtml(st)}
+    <h1 class="title d">Reklam<span>sız</span></h1>
+    <div class="stamp d">Reklam yok · internet yok</div>
+    <div class="deck">
+      <div class="modes">${tabs}</div>
+      <div class="level-pick cut">
+        <div class="row">
+          <button class="arrow cut" data-act="prev" ${levelN <= 1 ? 'disabled' : ''} aria-label="Önceki bölüm">${ICON.left}</button>
+          <div class="grow">
+            <div class="num d">Bölüm ${levelN}</div>
+            <div class="sub">${sub}</div>
+            ${starsHtml(st)}
+          </div>
+          <button class="arrow cut" data-act="next" ${levelN >= tr.level ? 'disabled' : ''} aria-label="Sonraki bölüm">${ICON.right}</button>
         </div>
-        <button class="arrow" data-act="next" ${levelN >= w.level ? 'disabled' : ''} aria-label="Sonraki bölüm">▶</button>
+        <div class="gap"></div>
+        <button class="btn primary cut" data-act="play">Oyna</button>
       </div>
-      <div class="gap"></div>
-      <button class="btn primary" data-act="play">OYNA</button>
-    </div>
-    <div class="nav">
-      <button class="btn small" data-act="upgrades">Yükselt</button>
-      <button class="btn small" data-act="themes">Tema</button>
-      <button class="btn small" data-act="settings">Ayarlar</button>
+      <div class="nav">
+        <button class="btn small cut" data-act="upgrades">Yükselt</button>
+        <button class="btn small cut" data-act="themes">Tema</button>
+        <button class="btn small cut" data-act="settings">Ayarlar</button>
+      </div>
     </div>`);
 }
 
 function header(title: string): string {
-  return `<div class="row head"><button class="back" data-act="menu" aria-label="Geri">←</button><h2 class="grow">${title}</h2>
-    <div class="coin-pill"><i class="coin"></i><span>${save.coins}</span></div></div>`;
+  return `<div class="row head"><button class="arrow cut" data-act="menu" aria-label="Geri">${ICON.left}</button><h2 class="grow d">${title}</h2>${wallet()}</div>`;
 }
 
 function showUpgrades(): void {
-  const rows = UPGRADES.map((d) => {
+  const row = (d: (typeof UPGRADES)[number]): string => {
     const lvl = save.up[d.id];
     const maxed = lvl >= d.max;
     const cost = upgradeCost(d, lvl);
+    const have = d.cur === 'medal' ? save.medals : save.coins;
+    const name = d.id === 'guard' ? theme.guardName : d.name;
     const pips = Array.from({ length: d.max }, (_, i) => `<i class="${i < lvl ? 'on' : ''}"></i>`).join('');
-    return `<div class="panel up"><div class="row">
-      <div class="grow"><div class="name">${d.name}</div><div class="desc">${d.desc} · ${d.effect(lvl)}${maxed ? '' : ` → ${d.effect(lvl + 1)}`}</div>
+    const price = `${d.cur === 'medal' ? ICON.medal : '<i class="coin"></i>'}${cost}`;
+    return `<div class="panel cut up"><div class="row">
+      <div class="grow"><div class="name d">${name}</div><div class="desc">${d.desc} · ${d.effect(lvl)}${maxed ? '' : ` → ${d.effect(lvl + 1)}`}</div>
       <div class="pips">${pips}</div></div>
-      <button class="buy" data-act="buy" data-id="${d.id}" ${maxed || save.coins < cost ? 'disabled' : ''}>${maxed ? 'TAM' : `<i class="coin"></i>${cost}`}</button>
+      <button class="buy cut n" data-act="buy" data-id="${d.id}" ${maxed || have < cost ? 'disabled' : ''}>${maxed ? 'Tam' : price}</button>
     </div></div>`;
-  }).join('');
-  show(`${header('Yükseltmeler')}${rows}
-    <p class="foot">Yükseltmeler kalıcıdır ve küçük bir avantaj verir. Bölümler onlarsız da geçilecek şekilde ayarlanır.</p>`, true);
+  };
+  show(`${header('Yükselt')}
+    <div class="group d">Altınla</div>${UPGRADES.filter((d) => d.cur === 'coin').map(row).join('')}
+    <div class="group d">Madalyayla</div>${UPGRADES.filter((d) => d.cur === 'medal').map(row).join('')}
+    <p class="foot">Madalya yalnızca boss'lardan gelir: ilk yenişte bir, üç yıldızla bir tane daha.<br />Yükseltmeler iki modda da geçerlidir; bölümler onlarsız da geçilecek şekilde ayarlanır.</p>`, true);
 }
 
 function showThemes(): void {
-  const cards = THEMES.map((t) => `<button class="panel theme-card ${t.id === save.theme ? 'on' : ''}" data-act="theme" data-id="${t.id}">
-      <canvas width="168" height="168" data-preview="${t.id}"></canvas>
-      <div><b>${t.name}</b><span>${t.desc}</span></div></button>`).join('');
-  show(`${header('Tema')}${cards}<p class="foot">Tema yalnızca görünüşü ve sesi değiştirir; bölümler aynı kalır.</p>`, true);
+  const cards = THEMES.map((t) => `<button class="panel cut theme-card ${t.id === save.theme ? 'on' : ''}" data-act="theme" data-id="${t.id}">
+      <canvas width="192" height="192" data-preview="${t.id}"></canvas>
+      <div><b style="font-family:${esc(t.ui.display)}">${t.name}</b><span>${t.desc}</span></div></button>`).join('');
+  show(`${header('Tema')}${cards}<p class="foot">Tema görünüşü, düşmanları ve sesi değiştirir; bölümler aynı kalır.</p>`, true);
   for (const c of Array.from(screen.querySelectorAll<HTMLCanvasElement>('canvas[data-preview]'))) {
     const t = themeById(c.dataset.preview!);
     const sp = buildSprites(t);
     const g = c.getContext('2d')!;
     const b = t.biomes[0];
     g.fillStyle = b.skyBot;
-    g.fillRect(0, 0, 168, 168);
+    g.fillRect(0, 0, 192, 192);
     g.fillStyle = b.ground;
-    g.fillRect(0, 70, 168, 98);
+    g.fillRect(0, 76, 192, 116);
     g.fillStyle = b.road;
-    g.fillRect(24, 70, 120, 98);
-    const u = sp.unit[1][0];
-    const e = sp.enemy.grunt[1];
-    const k = 46;
-    g.drawImage(e.img, 112 - e.ax * k, 96 - e.ay * k, e.w * k, e.h * k);
-    g.drawImage(u.img, 58 - u.ax * k * 1.2, 156 - u.ay * k * 1.2, u.w * k * 1.2, u.h * k * 1.2);
+    g.fillRect(20, 76, 152, 116);
+    const put = (s: { img: HTMLCanvasElement; w: number; h: number; ax: number; ay: number }, x: number, y: number, k: number): void => {
+      g.drawImage(s.img, x - s.ax * k, y - s.ay * k, s.w * k, s.h * k);
+    };
+    put(sp.enemy.brute[1], 138, 112, 26);
+    put(sp.enemy.runner[1], 64, 110, 34);
+    put(sp.enemy.grunt[1], 104, 128, 40);
+    put(sp.unit[1][0], 60, 184, 52);
+    put(sp.unit[1][2], 122, 186, 52);
   }
 }
 
 function showSettings(msg = ''): void {
   const standalone = window.matchMedia('(display-mode: standalone)').matches || (navigator as unknown as { standalone?: boolean }).standalone === true;
   show(`${header('Ayarlar')}
-    <div class="panel stack">
+    <div class="panel cut stack">
       <div class="row spread"><span class="label">Ses efektleri</span><button class="toggle ${save.sfx ? 'on' : ''}" data-act="sfx" aria-label="Ses efektleri"></button></div>
       <div class="row spread"><span class="label">Müzik</span><button class="toggle ${save.music ? 'on' : ''}" data-act="music" aria-label="Müzik"></button></div>
     </div>
-    <div class="panel">
-      <h3>Dünya tohumu</h3>
+    <div class="panel cut">
+      <h3 class="d">Dünya tohumu</h3>
       <div class="seed">${esc(save.seed)}</div>
       <p>Bütün bölümler bu tohumdan üretilir. Aynı tohum her cihazda aynı bölümleri verir. Her tohumun ilerlemesi ayrı tutulur.</p>
       <div class="row"><input type="text" id="seed-in" maxlength="24" placeholder="Yeni tohum" autocomplete="off" autocapitalize="characters" spellcheck="false" />
-      <button class="btn small" style="width:auto" data-act="seed-rand">Rastgele</button></div>
+      <button class="btn small cut" style="width:auto" data-act="seed-rand">Rastgele</button></div>
       <div class="gap"></div>
-      <button class="btn small blue" data-act="seed-set">Tohumu değiştir</button>
+      <button class="btn small alt cut" data-act="seed-set">Tohumu değiştir</button>
     </div>
-    <div class="panel">
-      <h3>Cihazlar arası aktarım</h3>
+    <div class="panel cut">
+      <h3 class="d">Cihazlar arası aktarım</h3>
       <p>Sunucu yok: ilerlemeni bir kod olarak kopyala, diğer cihazda yapıştır.</p>
-      <button class="btn small" data-act="export">Kodu kopyala</button>
+      <button class="btn small cut" data-act="export">Kodu kopyala</button>
       <div class="gap"></div>
       <textarea id="code-in" placeholder="Kodu buraya yapıştır" spellcheck="false"></textarea>
       <div class="gap"></div>
-      <button class="btn small blue" data-act="import">Koddan yükle</button>
+      <button class="btn small alt cut" data-act="import">Koddan yükle</button>
       <p class="msg" id="msg">${esc(msg)}</p>
     </div>
-    <div class="panel">
-      <h3>Telefonda aç</h3>
+    <div class="panel cut">
+      <h3 class="d">Telefonda aç</h3>
       <p>${standalone ? 'Uygulama olarak çalışıyor.' : 'iPhone: bu adresi Safari’de aç, Paylaş → Ana Ekrana Ekle. Sonrasında internetsiz çalışır.'}</p>
-      <button class="btn small" data-act="qr">QR kodu göster</button>
+      <button class="btn small cut" data-act="qr">QR kodu göster</button>
       <div id="qr"></div>
     </div>
-    <div class="panel">
-      <h3>Sıfırla</h3>
-      <button class="btn small danger" data-act="reset">Bütün ilerlemeyi sil</button>
+    <div class="panel cut">
+      <h3 class="d">Sıfırla</h3>
+      <button class="btn small danger cut" data-act="reset">Bütün ilerlemeyi sil</button>
     </div>`, true);
 }
 
 function showPause(): void {
   mode = 'pause';
   audio.setMusic('off');
-  show(`<div class="result"><h1>DURAKLATILDI</h1><div class="gap"></div><div class="gap"></div>
-    <div class="stack"><button class="btn primary" data-act="resume">DEVAM</button>
-    <button class="btn" data-act="retry">Baştan başla</button>
-    <button class="btn" data-act="menu">Menü</button></div></div>`);
+  show(`<div class="result"><h1 class="d">Duraklatıldı</h1><div class="gap"></div><div class="gap"></div>
+    <div class="stack"><button class="btn primary cut" data-act="resume">Devam</button>
+    <button class="btn cut" data-act="retry">Baştan başla</button>
+    <button class="btn cut" data-act="menu">Menü</button></div></div>`);
 }
 
 interface Outcome {
   won: boolean;
   coins: number;
+  medals: number;
   stars: number;
   first: boolean;
 }
@@ -249,35 +306,39 @@ function showResult(o: Outcome): void {
   hud.hidden = true;
   audio.setMusic('menu');
   const s = sim!;
-  const pct = Math.min(100, Math.round((s.z / s.def.length) * 100));
+  const def = s.def;
+  const pct = Math.min(100, Math.round((s.z / def.length) * 100));
+  const where = def.mode === 'defense' ? `dalga ${Math.max(1, s.wave)}/${def.waves.length}` : `yolun %${pct} kadarı`;
+  const lostTitle = def.mode === 'defense' ? 'Barikat düştü' : 'Birlik düştü';
   show(`<div class="result">
-    <h1 class="${o.won ? 'win' : 'lose'}">${o.won ? 'BÖLÜM GEÇİLDİ' : 'BİRLİK DÜŞTÜ'}</h1>
-    ${o.won ? starsHtml(o.stars, 'big') : `<p class="tagline">Bölüm ${s.def.n} · yolun %${pct} kadarı</p>`}
+    <h1 class="d ${o.won ? 'win' : 'lose'}">${o.won ? 'Bölüm geçildi' : lostTitle}</h1>
+    ${o.won ? starsHtml(o.stars, 'big') : `<p class="tagline">${MODE_NAME[def.mode]} ${def.n} · ${where}</p>`}
     <div class="gap"></div>
-    <div class="panel">
+    <div class="panel cut">
       ${o.won ? `<div class="stat"><span>Kalan ${theme.unitsName}</span><b>${s.n}</b></div>` : ''}
       <div class="stat"><span>En kalabalık an</span><b>${s.peak}</b></div>
       <div class="stat"><span>Yok edilen düşman</span><b>${s.kills}</b></div>
       <div class="stat"><span>Kazanılan altın${o.won && !o.first ? ' (tekrar)' : ''}</span><b>+${o.coins}</b></div>
+      ${o.medals ? `<div class="stat gain"><span>Boss madalyası</span><b>+${o.medals}</b></div>` : ''}
     </div>
     <div class="stack">
-      ${o.won ? '<button class="btn primary" data-act="next-level">SONRAKİ BÖLÜM</button>' : '<button class="btn primary" data-act="retry">TEKRAR DENE</button>'}
-      ${o.won ? '<button class="btn" data-act="retry">Tekrar oyna</button>' : ''}
-      <button class="btn" data-act="upgrades">Yükselt</button>
-      <button class="btn" data-act="menu">Menü</button>
+      ${o.won ? '<button class="btn primary cut" data-act="next-level">Sonraki bölüm</button>' : '<button class="btn primary cut" data-act="retry">Tekrar dene</button>'}
+      ${o.won ? '<button class="btn cut" data-act="retry">Tekrar oyna</button>' : ''}
+      <button class="btn cut" data-act="upgrades">Yükselt</button>
+      <button class="btn cut" data-act="menu">Menü</button>
     </div></div>`);
 }
 
 // ------------------------------------------------------------------- flow
 
-function startLevel(n: number): void {
+function startLevel(n: number, gm: GameMode = save.mode): void {
   levelN = n;
-  show('<div class="loading">Bölüm hazırlanıyor…</div>');
+  show('<div class="loading d">Bölüm hazırlanıyor…</div>');
   // Let the message paint before the tuner blocks the thread for a moment.
   window.setTimeout(() => {
     let def: LevelDef;
     try {
-      def = getLevel(save.seed, n);
+      def = getLevel(save.seed, n, gm);
     } catch (err) {
       console.error(err);
       showMenu();
@@ -289,22 +350,22 @@ function startLevel(n: number): void {
     aim = 0;
     screen.hidden = true;
     hud.hidden = false;
-    el('hud-level').textContent = `BÖLÜM ${n}`;
+    el('hud-level').textContent = `${MODE_NAME[gm]} ${n}`;
+    el('hud-wave').textContent = '';
     el('hud-boss').hidden = true;
+    el('hud-boss').classList.remove('shielded');
+    el('hud-boss-state').textContent = '';
     el('hud-toast').hidden = true;
+    el('hud-alarm').hidden = true;
     el('hud-boss-name').textContent = theme.enemyNames.boss;
     hintOn = n <= 2;
     el('hud-hint').hidden = !hintOn;
-    const intro = save.seen.includes(n) ? '' : introFor(n);
-    if (intro) {
-      save.seen.push(n);
-      persist();
-    }
-    const biome = theme.biomes[def.biome % theme.biomes.length].name;
-    card.innerHTML = `${def.boss ? '<div class="tag">BOSS</div>' : ''}<h1>BÖLÜM ${n}</h1><small>${esc(biome)}</small>
-      ${intro ? `<div class="new"><b>YENİ</b><span>${esc(intro)}</span></div><small>devam etmek için dokun</small>` : ''}`;
+    const intro = introFor(n, gm);
+    card.innerHTML = `<div class="kicker d">${MODE_NAME[gm]} · ${esc(biomeName(n, gm))}</div><h1 class="d">Bölüm ${n}</h1>
+      ${def.boss ? '<div class="tag cut d">Boss</div>' : ''}
+      ${intro ? `<div class="new cut"><b class="d">Yeni</b><span>${esc(intro)}</span></div><small>devam etmek için dokun</small>` : ''}`;
     card.hidden = false;
-    cardTimer = intro ? 6 : 1.1;
+    cardTimer = intro ? 8 : 1.1;
     lastHud = '';
     updateHud();
     mode = 'card';
@@ -320,26 +381,31 @@ function beginPlay(): void {
 function finish(): void {
   const s = sim!;
   const def = s.def;
-  const w = world(save);
+  const tr = trackOf(save, def.mode);
   const won = s.status === 'won';
   const mul = 1 + 0.1 * save.up.coin;
-  const first = def.n >= w.level;
+  const first = def.n >= tr.level;
   let coins: number;
   let stars = 0;
+  let medals = 0;
   if (won) {
     stars = s.n >= def.par * 0.8 ? 3 : s.n >= def.par * 0.4 ? 2 : 1;
     coins = Math.round((def.coinBase * (first ? 1 : 0.5) + s.coins) * mul);
-    w.stars[def.n - 1] = Math.max(w.stars[def.n - 1] ?? 0, stars);
-    for (let i = 0; i < def.n; i++) w.stars[i] ??= 0;
-    if (first) w.level = def.n + 1;
+    const before = tr.stars[def.n - 1] ?? 0;
+    if (def.boss) medals = (first ? 1 : 0) + (stars === 3 && before < 3 ? 1 : 0);
+    tr.stars[def.n - 1] = Math.max(before, stars);
+    for (let i = 0; i < def.n; i++) tr.stars[i] ??= 0;
+    if (first) tr.level = def.n + 1;
     // Prepare the next level while the result screen is up.
-    window.setTimeout(() => getLevel(save.seed, def.n + 1), 700);
+    window.setTimeout(() => getLevel(save.seed, def.n + 1, def.mode), 700);
   } else {
-    coins = Math.round(def.coinBase * 0.25 * Math.min(1, s.z / def.length) * mul);
+    const done = def.mode === 'defense' ? s.wave / Math.max(1, def.waves.length) : s.z / def.length;
+    coins = Math.round(def.coinBase * 0.25 * Math.min(1, done) * mul);
   }
   save.coins += coins;
+  save.medals += medals;
   persist();
-  showResult({ won, coins, stars, first });
+  showResult({ won, coins, medals, stars, first });
 }
 
 function toast(text: string): void {
@@ -350,7 +416,7 @@ function toast(text: string): void {
   t.style.animation = 'none';
   void t.offsetWidth;
   t.style.animation = '';
-  toastTimer = 2.4;
+  toastTimer = 2.6;
 }
 
 function handle(e: SimEvent): void {
@@ -361,8 +427,11 @@ function handle(e: SimEvent): void {
       if (loud) audio.shot(s.tier);
       break;
     case 'hit':
-      if (Math.random() < 0.6) fx.sparks(e.x, e.z, '#ffffff', e.big ? 3 : 2, e.big ? 6 : 3);
-      if (loud) audio.hit();
+      if (Math.random() < 0.6) fx.sparks(e.x, e.z, e.shield ? '#8fd8ff' : '#ffffff', e.big ? 3 : 2, e.big ? 6 : 3);
+      if (loud) {
+        if (e.shield) audio.clang();
+        else audio.hit();
+      }
       break;
     case 'kill': {
       const st = theme.enemies[e.kind];
@@ -374,7 +443,7 @@ function handle(e: SimEvent): void {
     case 'gate': {
       const col = e.op.t === 'rate' || e.op.t === 'dmg' ? GATE_COLORS.buff : e.good ? GATE_COLORS.good : GATE_COLORS.bad;
       const cap = opCaption(e.op);
-      fx.text(s.x, s.z + 1, cap ? `${cap} ${opText(e.op)}` : opText(e.op), col, cap ? 0.9 : 1.5, 3.6);
+      fx.text(s.x, s.z + 1, cap ? `${cap} ${opText(e.op)}` : opText(e.op), col, cap ? 0.9 : 1.5, s.guards.length ? 6.2 : 3.6);
       fx.screenFlash(col, 0.22);
       if (loud) audio.gate(e.good);
       break;
@@ -390,12 +459,35 @@ function handle(e: SimEvent): void {
       if (loud) audio.loss();
       break;
     case 'crate':
-      fx.chunks(e.x, e.z, theme.crate.c1, 10, 6);
+      fx.chunks(e.x, e.z, e.reward?.t === 'guard' ? '#59606c' : theme.crate.c1, 10, 6);
       fx.puff(e.x, e.z, theme.crate.c3, 1.1);
-      if (e.reward) fx.text(e.x, e.z, rewardText(e.reward), '#ffffff', 1.05);
+      if (e.reward && e.reward.t !== 'guard') fx.text(e.x, e.z, rewardText(e.reward), '#ffffff', 1.05);
       if (loud) {
         audio.crate(!!e.reward);
         if (e.reward?.t === 'coins') audio.coin();
+      }
+      break;
+    case 'guard':
+      fx.text(e.x, e.z, `${theme.guardName}!`, '#7dff6b', 1.3, 3.2);
+      fx.ring(s.x, s.z, 3, '#7dff6b');
+      fx.screenFlash('#7dff6b', 0.25);
+      if (loud) {
+        toast(`${theme.guardName} birliğe katıldı`);
+        audio.weapon();
+      }
+      break;
+    case 'guardHit':
+      fx.text(e.x, e.z + 0.6, `−${Math.round(e.v)}`, '#cfe8c8', 0.8, 3.4);
+      fx.sparks(e.x, e.z + 0.6, theme.guard.accent, 4, 5);
+      if (loud) audio.clang();
+      break;
+    case 'guardDown':
+      fx.chunks(e.x, e.z, theme.guard.body, 12, 7);
+      fx.puff(e.x, e.z, theme.guard.dark, 1.6);
+      fx.shake = Math.max(fx.shake, 0.4);
+      if (loud) {
+        toast(`${theme.guardName} düştü`);
+        audio.kill(true);
       }
       break;
     case 'boom':
@@ -404,13 +496,43 @@ function handle(e: SimEvent): void {
       break;
     case 'weapon':
       if (loud) {
-        toast(`YENİ SİLAH · ${theme.weapons[e.tier - 1].name}`);
+        toast(`Yeni silah · ${theme.weapons[e.tier - 1].name}`);
         audio.weapon();
       }
       fx.screenFlash('#b06bff', 0.25);
       break;
-    case 'hold':
-      if (loud) toast('SAVUNMA · yerini koru');
+    case 'wave':
+      if (loud) {
+        el('hud-wave').textContent = `Dalga ${e.i}/${e.total}`;
+        if (e.i === e.total && e.total > 1) toast('Son dalga!');
+      }
+      break;
+    case 'warn':
+      if (loud) {
+        audio.alarm();
+        // The alarm banner says it; make room for it.
+        el('hud-toast').hidden = true;
+      }
+      break;
+    case 'slam':
+      for (let i = 0; i < 4; i++) fx.boom(e.x + (Math.random() * 2 - 1) * e.hw * 0.8, e.z - 1 + i * 2.6, 2.4);
+      fx.shake = Math.max(fx.shake, e.hit ? 0.7 : 0.4);
+      if (e.hit) fx.screenFlash('#ff3b30', 0.4);
+      if (loud) audio.slam();
+      break;
+    case 'phase':
+      if (loud) {
+        toast(`${theme.enemyNames.boss} öfkelendi · ${e.p}. evre`);
+        audio.bossIn();
+      }
+      fx.shake = Math.max(fx.shake, 0.5);
+      break;
+    case 'shield':
+      if (loud) {
+        el('hud-boss').classList.toggle('shielded', e.on);
+        el('hud-boss-state').textContent = e.on ? 'Kalkan · korumaları indir' : '';
+        if (!e.on) audio.grow();
+      }
       break;
     case 'bossIn':
       if (loud) {
@@ -421,8 +543,8 @@ function handle(e: SimEvent): void {
       }
       break;
     case 'bossDead':
-      for (let i = 0; i < 4; i++) fx.boom(e.x + (Math.random() * 4 - 2), e.z + (Math.random() * 3 - 1.5), 3);
-      fx.shake = 0.8;
+      for (let i = 0; i < 6; i++) fx.boom(e.x + (Math.random() * 4 - 2), e.z + (Math.random() * 3 - 1.5), 3);
+      fx.shake = 0.9;
       if (loud) {
         el('hud-boss').hidden = true;
         audio.setMusic('play');
@@ -438,12 +560,13 @@ function updateHud(): void {
   const buffs: string[] = [];
   if (s.rateBuff > 1.001) buffs.push(`hız ×${s.rateBuff.toFixed(2)}`);
   if (s.dmgBuff > 1.001) buffs.push(`hasar ×${s.dmgBuff.toFixed(2)}`);
-  const key = `${s.tier}|${buffs.join(' ')}|${s.coins}`;
+  const key = `${s.tier}|${buffs.join(' ')}|${s.coins}|${s.hazards.length > 0}`;
   if (key !== lastHud) {
     lastHud = key;
     el('hud-weapon').textContent = theme.weapons[s.tier - 1].name;
     el('hud-buffs').textContent = buffs.join(' · ');
     el('hud-coins').textContent = String(save.coins + s.coins);
+    el('hud-alarm').hidden = s.hazards.length === 0;
   }
   if (s.boss) el('hud-boss-hp').style.width = `${Math.max(0, (s.boss.hp / s.boss.maxHp) * 100).toFixed(1)}%`;
 }
@@ -503,6 +626,7 @@ function tick(now: number): void {
     } else if (mode === 'play' && sim.status !== 'run') {
       mode = 'ending';
       endTimer = sim.status === 'won' ? 1.1 : 1.3;
+      el('hud-alarm').hidden = true;
       if (sim.status === 'won') {
         audio.win();
         fx.screenFlash('#ffffff', 0.3);
@@ -613,12 +737,22 @@ document.addEventListener('dblclick', (e) => e.preventDefault());
 let resetArmed = false;
 
 function act(name: string, target?: HTMLElement): void {
-  const w = world(save);
+  const tr = trackOf(save);
+  // A level in progress (or just finished) decides what "retry" and "next" mean.
+  const cur = sim && !demo ? sim.def : null;
   switch (name) {
     case 'play': startLevel(levelN); break;
     case 'prev': levelN = Math.max(1, levelN - 1); showMenu(); break;
-    case 'next': levelN = Math.min(w.level, levelN + 1); showMenu(); break;
+    case 'next': levelN = Math.min(tr.level, levelN + 1); showMenu(); break;
     case 'menu': showMenu(); break;
+    case 'mode':
+      if (target?.dataset.id === 'attack' || target?.dataset.id === 'defense') {
+        save.mode = target.dataset.id;
+        levelN = trackOf(save).level;
+        persist();
+        showMenu();
+      }
+      break;
     case 'upgrades': mode = 'menu'; hud.hidden = true; showUpgrades(); break;
     case 'themes': showThemes(); break;
     case 'settings': resetArmed = false; showSettings(); break;
@@ -628,15 +762,20 @@ function act(name: string, target?: HTMLElement): void {
       mode = 'play';
       audio.setMusic(sim?.boss?.aggro ? 'boss' : 'play');
       break;
-    case 'retry': startLevel(sim && !demo ? sim.def.n : levelN); break;
-    case 'next-level': startLevel(Math.min(w.level, (sim?.def.n ?? levelN) + 1)); break;
+    case 'retry': startLevel(cur ? cur.n : levelN, cur ? cur.mode : save.mode); break;
+    case 'next-level':
+      if (cur) startLevel(Math.min(trackOf(save, cur.mode).level, cur.n + 1), cur.mode);
+      else startLevel(levelN);
+      break;
     case 'buy': {
       const d = UPGRADES.find((u) => u.id === target?.dataset.id);
       if (!d) break;
       const lvl = save.up[d.id];
       const cost = upgradeCost(d, lvl);
-      if (lvl < d.max && save.coins >= cost) {
-        save.coins -= cost;
+      const have = d.cur === 'medal' ? save.medals : save.coins;
+      if (lvl < d.max && have >= cost) {
+        if (d.cur === 'medal') save.medals -= cost;
+        else save.coins -= cost;
         save.up[d.id] = lvl + 1;
         persist();
         audio.coin();
@@ -670,7 +809,7 @@ function act(name: string, target?: HTMLElement): void {
         break;
       }
       save.seed = v;
-      levelN = world(save).level;
+      levelN = trackOf(save).level;
       persist();
       showSettings(`Dünya değişti: ${v}`);
       break;
@@ -695,7 +834,7 @@ function act(name: string, target?: HTMLElement): void {
       persist();
       applyTheme();
       audio.setEnabled(save.sfx, save.music);
-      levelN = world(save).level;
+      levelN = trackOf(save).level;
       showSettings('İlerleme yüklendi.');
       break;
     }
@@ -745,4 +884,5 @@ requestAnimationFrame(frame);
   auto: (v: boolean) => { autoPlay = v; },
   theme: (id: string) => { save.theme = id; applyTheme(); },
   speed: (k: number) => { timeScale = k; },
+  sprites: () => buildSprites(theme),
 };

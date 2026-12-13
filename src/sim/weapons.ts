@@ -9,7 +9,6 @@ export interface WeaponDef {
   /** Lateral speed spread of pellets, units per second. */
   spread: number;
   speed: number;
-  range: number;
   /** Area damage radius on impact (0 = none). */
   splash: number;
   /** Hits this many targets at full damage before the bullet starts wearing out. */
@@ -17,12 +16,12 @@ export interface WeaponDef {
 }
 
 export const WEAPONS: WeaponDef[] = [
-  { dps: 2.0, rate: 2.2, pellets: 1, spread: 0, speed: 40, range: 26, splash: 0, pierce: 0 },
-  { dps: 3.2, rate: 3.5, pellets: 1, spread: 0, speed: 46, range: 30, splash: 0, pierce: 0 },
-  { dps: 4.8, rate: 1.4, pellets: 4, spread: 5, speed: 40, range: 22, splash: 0, pierce: 0 },
-  { dps: 7.0, rate: 9.0, pellets: 1, spread: 1.4, speed: 50, range: 30, splash: 0, pierce: 0 },
-  { dps: 8.0, rate: 0.9, pellets: 1, spread: 0, speed: 30, range: 32, splash: 2.4, pierce: 0 },
-  { dps: 14.0, rate: 6.0, pellets: 1, spread: 0, speed: 70, range: 36, splash: 0, pierce: 2 },
+  { dps: 2.0, rate: 2.2, pellets: 1, spread: 0, speed: 40, splash: 0, pierce: 0 },
+  { dps: 3.2, rate: 3.5, pellets: 1, spread: 0, speed: 46, splash: 0, pierce: 0 },
+  { dps: 4.8, rate: 1.4, pellets: 4, spread: 5, speed: 40, splash: 0, pierce: 0 },
+  { dps: 7.0, rate: 9.0, pellets: 1, spread: 1.4, speed: 50, splash: 0, pierce: 0 },
+  { dps: 8.0, rate: 0.9, pellets: 1, spread: 0, speed: 30, splash: 2.4, pierce: 0 },
+  { dps: 14.0, rate: 6.0, pellets: 1, spread: 0, speed: 70, splash: 0, pierce: 2 },
 ];
 
 /** Rough effective damage per soldier, used by the generator to size threats. */

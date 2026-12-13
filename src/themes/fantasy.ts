@@ -4,8 +4,9 @@ export const fantasy: Theme = {
   id: 'fantasy',
   name: 'Fantastik',
   desc: 'Büyücü birliği, goblin ve ogre orduları.',
-  ui: { accent: '#c58bff', accent2: '#5ee0c0', ink: '#1b1430' },
+  ui: { accent: '#eebb4d', accent2: '#5ee0c0', ink: '#241634', display: '"Grenze Gotisch"', text: '"Grenze"', num: '"Grenze Gotisch"', caps: false },
   unitsName: 'büyücü',
+  guardName: 'Golem',
   enemyNames: { grunt: 'Goblin', runner: 'Kurt Binici', brute: 'Ogre', bomber: 'Barut Goblini', boss: 'Karanlık Lord' },
   weapons: [
     { name: 'Kıvılcım', len: 0.7, color: '#7a5a3a', tip: '#ffe27a', bullet: { kind: 'orb', color: '#fff6c2', glow: '#ffc83d', len: 0.5, w: 0.12 } },
@@ -20,12 +21,17 @@ export const fantasy: Theme = {
     head: 'hat', headColor: '#4a3c9c', headAccent: '#ffc83d', body: 'robe', weapon: 'staff',
   },
   enemies: {
-    grunt: { body: '#6fbf5a', dark: '#4a8a3c', belly: '#9bdc82', eye: '#ffef5c', size: 0.95, wide: 1, ears: true, rags: '#7a4a2a' },
-    runner: { body: '#8a8f9c', dark: '#5c6170', belly: '#b8bcc8', eye: '#ffd84a', size: 0.95, wide: 0.9, ears: true, tusks: true },
-    brute: { body: '#b8845a', dark: '#8a5f3c', belly: '#d6a87e', eye: '#ffffff', size: 2, wide: 1.3, tusks: true, horns: '#efe6d0', rags: '#5a3d24' },
-    bomber: { body: '#5fae8a', dark: '#3f7d62', belly: '#8fd0b0', eye: '#ffffff', size: 1.05, wide: 1.05, ears: true, bomb: '#3a2a20' },
-    boss: { body: '#5a2a6a', dark: '#38183f', belly: '#7d4a8f', eye: '#ff5c3d', size: 3.6, wide: 1.3, horns: '#1f1326', spikes: '#b06bff', tusks: true, crown: '#b06bff' },
+    grunt: { shape: 'goblin', body: '#6fbf5a', dark: '#4a8a3c', belly: '#9bdc82', eye: '#ffef5c', size: 0.95, wide: 1, ears: true, rags: '#7a4a2a' },
+    runner: { shape: 'hound', body: '#8a8f9c', dark: '#565b6a', belly: '#c2c6d0', eye: '#ffd84a', size: 0.95, wide: 1, rider: '#6fbf5a' },
+    brute: { shape: 'goblin', body: '#b8845a', dark: '#8a5f3c', belly: '#d6a87e', eye: '#ffffff', size: 2, wide: 1.3, tusks: true, horns: '#efe6d0', rags: '#5a3d24', club: '#6b4a2b' },
+    bomber: { shape: 'goblin', body: '#5fae8a', dark: '#3f7d62', belly: '#8fd0b0', eye: '#ffffff', size: 1.05, wide: 1.05, ears: true, bomb: '#3a2a20' },
+    boss: {
+      shape: 'lord', body: '#4a2560', dark: '#231230', belly: '#7a4a94', eye: '#ff6a3d', size: 2.2, wide: 1,
+      horns: '#d9d0bc', crown: '#eebb4d', glow: '#b06bff', cloth: '#8a2136',
+    },
   },
+  guard: { kind: 'golem', body: '#93897a', dark: '#5f574c', accent: '#5ee0c0', glow: '#5ee0c0' },
+  barricade: { kind: 'palisade', c1: '#8a5a2e', c2: '#5f3d1e', c3: '#d6c08a' },
   crate: { kind: 'chest', c1: '#8a5a2e', c2: '#5f3d1e', c3: '#ffc83d' },
   barrel: { kind: 'potion', c1: '#ff5a8a', c2: '#b02a5a', c3: '#fff0a0' },
   biomes: [

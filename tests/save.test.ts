@@ -6,8 +6,12 @@ describe('save transfer code', () => {
     const s = freshSave();
     s.coins = 1234;
     s.up.dmg = 3;
-    s.worlds[s.seed] = { level: 17, stars: [3, 2, 1] };
-    s.worlds['ŞAHİN-1'] = { level: 4, stars: [3] };
+    s.medals = 5;
+    s.up.guard = 2;
+    s.mode = 'defense';
+    s.seen = ['mul', 'def', 'w2'];
+    s.worlds[s.seed] = { attack: { level: 17, stars: [3, 2, 1] }, defense: { level: 6, stars: [1, 3] } };
+    s.worlds['ŞAHİN-1'] = { attack: { level: 4, stars: [3] }, defense: { level: 1, stars: [] } };
     const back = importCode(exportCode(s));
     expect(back).toEqual(s);
   });
@@ -22,14 +26,35 @@ describe('save transfer code', () => {
   });
 
   it('clamps values instead of trusting them', () => {
-    const s = sanitize({ v: 1, seed: 'X', coins: -50, up: { dmg: 999, sol: 'lots' }, worlds: { X: { level: 0, stars: [9, -1, 2] } } });
+    const s = sanitize({
+      v: 2, seed: 'X', coins: -50, medals: 1e12, mode: 'sideways', up: { dmg: 999, sol: 'lots', guard: 7 },
+      worlds: { X: { attack: { level: 0, stars: [9, -1, 2] } } },
+    });
     expect(s).not.toBeNull();
     expect(s!.coins).toBe(0);
+    expect(s!.medals).toBe(1e6);
+    expect(s!.mode).toBe('attack');
     expect(s!.up.dmg).toBe(UPGRADES.find((u) => u.id === 'dmg')!.max);
+    expect(s!.up.guard).toBe(3);
     expect(s!.up.sol).toBe(0);
-    expect(s!.worlds.X).toEqual({ level: 1, stars: [3, 0, 2] });
-    expect(sanitize({ v: 2, seed: 'X' })).toBeNull();
+    expect(s!.worlds.X).toEqual({ attack: { level: 1, stars: [3, 0, 2] }, defense: { level: 1, stars: [] } });
+    expect(sanitize({ v: 3, seed: 'X' })).toBeNull();
     expect(sanitize(null)).toBeNull();
+  });
+
+  it('carries a version 1 save over as attack-mode progress', () => {
+    const s = sanitize({
+      v: 1, seed: 'ESKI-1', coins: 320, up: { sol: 2, dmg: 4, rate: 1, coin: 0 }, theme: 'fantasy', sfx: false, music: true, seen: [2, 5],
+      worlds: { 'ESKI-1': { level: 16, stars: [3, 3, 2] } },
+    });
+    expect(s).not.toBeNull();
+    expect(s!.v).toBe(2);
+    expect(s!.worlds['ESKI-1']).toEqual({ attack: { level: 16, stars: [3, 3, 2] }, defense: { level: 1, stars: [] } });
+    expect(s!.coins).toBe(320);
+    expect(s!.medals).toBe(0);
+    expect(s!.up).toEqual({ sol: 2, dmg: 4, rate: 1, coin: 0, guard: 0, arsenal: 0 });
+    expect(s!.theme).toBe('fantasy');
+    expect(s!.sfx).toBe(false);
   });
 
   it('prices upgrades so each step costs more than the last', () => {
