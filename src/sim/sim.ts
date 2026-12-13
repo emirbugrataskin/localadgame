@@ -36,12 +36,19 @@ export interface Enemy {
   shield: boolean;
   shieldT: number;
 }
-/** A heavy ally: soaks up losses before any soldier falls, and adds fire. */
+/**
+ * A heavy ally on loan: soaks up losses before any soldier falls and adds
+ * fire, then leaves when its time is up.
+ */
 export interface Guard {
   hp: number;
   max: number;
-  pow: number;
   hitT: number;
+  /** Seconds until it leaves. */
+  left: number;
+  dur: number;
+  /** Freed from a cage, or called in by the player. */
+  src: 'cage' | 'call';
 }
 /** A lane the boss is about to strike. */
 export interface Hazard {
@@ -69,6 +76,7 @@ export interface Pane {
   op: Op;
   vx: number;
   grow?: { per: number; step: number; max: number };
+  hidden: boolean;
   prog: number;
   hitT: number;
 }
@@ -106,7 +114,12 @@ export interface Barrel {
 const RADIUS: Record<EnemyKind, number> = { grunt: 0.45, runner: 0.4, brute: 0.95, bomber: 0.55, boss: 2.0 };
 const LAT_SPEED = 16;
 const ACCEL = 14;
-const GUARD_UPGRADE = [0.6, 0.85, 1.1];
+/** Share of the level's guard time each upgrade level buys; a freed guard gets CAGE_TIME. */
+export const GUARD_TIME = [0.6, 0.75, 1];
+export const CAGE_TIME = 0.75;
+/** A guard fires like this share of the squad it stands with, and can take this share in losses. */
+const GUARD_FIRE = 0.25;
+const GUARD_HP = 0.35;
 const SWAY = [1.6, 2.3, 3.1];
 const SLAM_PACE = [1, 0.82, 0.66];
 const MINION_PACE = [1, 0.85, 0.7];
@@ -153,6 +166,8 @@ export class Sim {
   bossDead = false;
   /** Defense: waves that have appeared so far. */
   wave = 0;
+  /** The guard bought with medals can be called in once per level. */
+  guardCalled = false;
 
   private si = 0;
   private shotAcc = 0;
@@ -160,11 +175,13 @@ export class Sim {
   private nextId = 1;
   private booms: { x: number; z: number; dmg: number; radius: number }[] = [];
   private readonly headless: boolean;
+  /** Level tuning times whatever the player's threat level adds. */
+  private readonly hpMul: number;
 
   constructor(readonly def: LevelDef, readonly cfg: SimCfg) {
     this.n = this.peak = cfg.startSoldiers;
     this.tier = Math.min(def.maxTier, def.startTier + (cfg.tierBonus ?? 0));
-    if (cfg.guard) this.addGuard(GUARD_UPGRADE[Math.min(cfg.guard, GUARD_UPGRADE.length) - 1]);
+    this.hpMul = def.hpScale * (cfg.hpMul ?? 1);
     this.rng = new Rng(mix(hashStr(def.seed), def.n + 7919));
     this.headless = !!cfg.headless;
   }
@@ -174,26 +191,49 @@ export class Sim {
     return 0.55 + 0.17 * Math.sqrt(Math.min(this.n, 150));
   }
 
+  /** What one guard adds, in soldiers' worth of fire. It scales with the squad it joins. */
+  get guardPow(): number {
+    return Math.max(2, Math.ceil(this.n * GUARD_FIRE));
+  }
+
   /** Soldiers' worth of fire, guards included. */
   get firepower(): number {
-    let n = this.n;
-    for (const g of this.guards) n += g.pow;
-    return n;
+    return this.n + this.guards.length * this.guardPow;
+  }
+
+  /** True while the bought guard is still waiting to be called. */
+  get guardReady(): boolean {
+    return !!this.cfg.guard && !this.guardCalled && this.status === 'run';
+  }
+
+  /** Player input: bring in the bought guard. Works once per level. */
+  callGuard(): boolean {
+    if (!this.guardReady) return false;
+    this.guardCalled = true;
+    const lvl = Math.min(this.cfg.guard!, GUARD_TIME.length);
+    this.addGuard(this.def.guard.secs * GUARD_TIME[lvl - 1], 'call');
+    this.emit({ t: 'guard', x: this.x, z: this.z + 2, src: 'call' });
+    return true;
   }
 
   private emit(e: SimEvent): void {
     if (!this.headless) this.events.push(e);
   }
 
-  private addGuard(mult: number): void {
-    const d = this.def.guard;
-    const hp = Math.max(3, Math.round(d.hp * mult));
-    if (this.guards.length >= MAX_GUARDS) {
-      // Full house: the newcomer patches everyone up instead.
-      for (const g of this.guards) g.hp = Math.max(g.hp, g.max);
-      return;
+  private addGuard(secs: number, src: Guard['src']): void {
+    if (this.guards.length >= MAX_GUARDS) return;
+    const hp = Math.max(4, Math.round(this.n * GUARD_HP));
+    this.guards.push({ hp, max: hp, hitT: -9, left: secs, dur: secs, src });
+  }
+
+  private stepGuards(): void {
+    for (let i = this.guards.length - 1; i >= 0; i--) {
+      const g = this.guards[i];
+      g.left -= DT;
+      if (g.left > 0) continue;
+      this.guards.splice(i, 1);
+      this.emit({ t: 'guardLeave', x: this.x, z: this.z + 1 });
     }
-    this.guards.push({ hp, max: hp, pow: Math.max(1, Math.round(d.pow * mult)), hitT: -9 });
   }
 
   step(): void {
@@ -206,6 +246,7 @@ export class Sim {
     this.stepBullets();
     this.stepEnemies();
     this.stepHazards();
+    this.stepGuards();
     this.stepProps();
     this.flushBooms();
     this.sweep();
@@ -238,7 +279,7 @@ export class Sim {
 
   private spawn(): void {
     const sp = this.def.spawns;
-    const k = this.def.hpScale;
+    const k = this.hpMul;
     while (this.si < sp.length && sp[this.si].z <= this.z + VIEW) {
       const s = sp[this.si++];
       const id = this.nextId++;
@@ -247,7 +288,7 @@ export class Sim {
           id, z: s.z, done: false, chosen: -1,
           panes: s.panes.map((p) => ({
             x: p.x, w: p.w, op: { ...p.op }, vx: p.vx ?? 0,
-            grow: p.grow ? { ...p.grow } : undefined, prog: 0, hitT: -9,
+            grow: p.grow ? { ...p.grow } : undefined, hidden: !!p.hidden, prog: 0, hitT: -9,
           })),
         });
       } else if (s.k === 'enemy') {
@@ -265,7 +306,7 @@ export class Sim {
     }
     const b = this.def.boss;
     if (b && !this.boss && !this.bossDead && b.z <= this.z + VIEW) {
-      this.boss = this.addEnemy('boss', 0, b.z, b.hp * this.def.bossScale, 0, b.speed, false, 0);
+      this.boss = this.addEnemy('boss', 0, b.z, b.hp * this.def.bossScale * (this.cfg.hpMul ?? 1), 0, b.speed, false, 0);
       this.boss.minionT = 1.5;
       this.boss.slamT = b.slam.every * 0.45;
     }
@@ -316,7 +357,8 @@ export class Sim {
     }
     if (best < 0) return;
     g.chosen = best;
-    const op = g.panes[best].op;
+    const pane = g.panes[best];
+    const op = pane.op;
     const before = opValue({ t: 'add', v: 0 }, this.n);
     const after = opValue(op, this.n);
     switch (op.t) {
@@ -327,7 +369,8 @@ export class Sim {
       case 'dmg': this.dmgBuff *= 1 + op.v / 100; break;
     }
     if (this.n > MAX_SOLDIERS) this.n = MAX_SOLDIERS;
-    this.emit({ t: 'gate', x: this.x, z: g.z, op: { ...op }, good: after >= before });
+    this.emit({ t: 'gate', x: this.x, z: g.z, op: { ...op }, good: after >= before, hidden: pane.hidden });
+    pane.hidden = false;
   }
 
   private fire(): void {
@@ -483,8 +526,8 @@ export class Sim {
     } else if (r.t === 'rate') {
       this.rateBuff *= 1 + r.v / 100;
     } else if (r.t === 'guard') {
-      this.addGuard(1);
-      this.emit({ t: 'guard', x: c.x, z: c.z });
+      this.addGuard(this.def.guard.secs * CAGE_TIME, 'cage');
+      this.emit({ t: 'guard', x: c.x, z: c.z, src: 'cage' });
     } else {
       this.coins += r.v;
     }
@@ -579,7 +622,7 @@ export class Sim {
 
   private stepBoss(e: Enemy): void {
     const b = this.def.boss!;
-    const k = this.def.hpScale;
+    const k = this.hpMul;
     const frac = e.hp / e.maxHp;
     const phase = frac > 0.66 ? 1 : frac > 0.33 ? 2 : 3;
     if (phase > e.phase) {

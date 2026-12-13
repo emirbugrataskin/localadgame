@@ -3,6 +3,7 @@ import { registerSW } from 'virtual:pwa-register';
 import { GameAudio } from './audio/audio';
 import { randomSeed } from './core/rng';
 import { UPGRADES, exportCode, freshSave, importCode, loadSave, storeSave, trackOf, upgradeCost, type Save } from './core/save';
+import { isClean, levelScore, nextThreat, threatMul, threatReward, upgradeMul } from './core/threat';
 import { getLevel } from './gen/cache';
 import { UNLOCKS, isBossLevel, tierUnlockLevel } from './gen/level';
 import { Fx } from './render/fx';
@@ -71,11 +72,13 @@ const INTROS: Intro[] = [
     key: 'boss', n: 5,
     text: (t) => `${t.enemyNames.boss}: kırmızı şerit yanınca oradan çık, yoksa birliğin beşte biri gider. Her evrede korumaları gelir; onlar düşmeden kalkanı inmez.`,
   },
+  { key: 'threat', n: 2, text: () => 'Tehdit: bölümü az kayıpla geçtikçe düşmanlar güçlenir, altın ve skor çarpanın büyür. Yenilirsen bir kademe düşer.' },
   { key: 'barrel', n: UNLOCKS.barrel, text: () => 'Patlayıcılar ve güç kapıları: atış hızı ve hasar.' },
+  { key: 'mystery', n: UNLOCKS.mystery, text: () => 'Gizli kapı: “?” içinden ne çıkacağı ancak geçince belli olur. Çoğu zaman yandaki kapıdan iyisi çıkar; çıkmazsa asker kaybedersin.' },
   { key: 'brute', n: UNLOCKS.brute, text: (t) => `${t.enemyNames.brute}: yavaş ama dayanıklı. Ateşi üstüne topla.` },
   {
     key: 'guard', n: UNLOCKS.guard,
-    text: (t) => `Kafesteki ${t.guardName}: kafes sandıktan çok daha sağlam. Kırarsan yanına geçer; önce o hasar alır, ateş gücün artar.`,
+    text: (t) => `Kafesteki ${t.guardName}: kafesi kırarsan yanına geçer ve bir süre kalır. O varken hasarı önce o alır, ateş gücün artar.`,
   },
   { key: 'grow', n: UNLOCKS.grow, text: () => 'Büyüyen kapılar: kapıya ateş ettikçe değeri artar.' },
   { key: 'moving', n: UNLOCKS.moving, text: () => 'Kayan kapılar: ikisi birlikte kayar, doğru olanın altına gir.' },
@@ -93,19 +96,28 @@ function introFor(n: number, gm: GameMode): string {
   for (let t = 2; t <= theme.weapons.length; t++) {
     if (tierUnlockLevel(t) === n) mark(`w${t}`, `Yeni silah sandıklarda: ${theme.weapons[t - 1].name}.`);
   }
+  if (save.up.guard > 0) mark('call', `${theme.guardName} hazır: sağ alttaki butonla (ya da boşluk tuşuyla) bölümde bir kez çağırabilirsin. Zamanını iyi seç.`);
   if (parts.length) persist();
   return parts.join(' ');
 }
 
-function simCfg(): SimCfg {
+function simCfg(gm: GameMode = save.mode): SimCfg {
+  const dmgMul = 1 + 0.04 * save.up.dmg;
+  const rateMul = 1 + 0.03 * save.up.rate;
   return {
     startSoldiers: BASE_SOLDIERS + save.up.sol,
-    dmgMul: 1 + 0.04 * save.up.dmg,
-    rateMul: 1 + 0.03 * save.up.rate,
+    dmgMul,
+    rateMul,
     guard: save.up.guard,
     tierBonus: save.up.arsenal,
+    // Enemies answer the threat level and half of what the upgrades add.
+    hpMul: threatMul(trackOf(save, gm).threat) * upgradeMul(dmgMul, rateMul),
   };
 }
+
+const threatText = (t: number): string => (t < 0 ? `−${-t}` : String(t));
+const mulText = (m: number): string => `×${m.toFixed(2)}`;
+const numText = (v: number): string => String(v).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
 
 function applyTheme(): void {
   theme = themeById(save.theme);
@@ -162,6 +174,7 @@ function showMenu(): void {
   if (!demo || !sim || sim.def.n !== levelN || sim.def.seed !== save.seed || sim.def.mode !== save.mode) startDemo();
   const st = tr.stars[levelN - 1] ?? 0;
   const sub = [esc(biomeName(levelN, save.mode)), isBossLevel(levelN) ? '<em>Boss</em>' : '', levelN < tr.level ? 'tekrar' : ''].filter(Boolean).join(' · ');
+  const total = tr.scores.reduce((a, b) => a + (b || 0), 0);
   const tabs = (['attack', 'defense'] as GameMode[]).map((m) => `<button class="mode cut ${m === save.mode ? 'on' : ''}" data-act="mode" data-id="${m}">
       <b class="d">${MODE_NAME[m]}</b><span>Bölüm ${trackOf(save, m).level}</span><span>${MODE_DESC[m]}</span></button>`).join('');
   show(`
@@ -180,6 +193,7 @@ function showMenu(): void {
             <div class="num d">Bölüm ${levelN}</div>
             <div class="sub">${sub}</div>
             ${starsHtml(st)}
+            <div class="threat"><span class="${tr.threat >= 5 ? 'hot' : ''}">Tehdit <b>${threatText(tr.threat)}</b> · altın ${mulText(threatReward(tr.threat))}</span><span>Skor <b>${numText(total)}</b></span></div>
           </div>
           <button class="arrow cut" data-act="next" ${levelN >= tr.level ? 'disabled' : ''} aria-label="Sonraki bölüm">${ICON.right}</button>
         </div>
@@ -216,7 +230,7 @@ function showUpgrades(): void {
   show(`${header('Yükselt')}
     <div class="group d">Altınla</div>${UPGRADES.filter((d) => d.cur === 'coin').map(row).join('')}
     <div class="group d">Madalyayla</div>${UPGRADES.filter((d) => d.cur === 'medal').map(row).join('')}
-    <p class="foot">Madalya yalnızca boss'lardan gelir: ilk yenişte bir, üç yıldızla bir tane daha.<br />Yükseltmeler iki modda da geçerlidir; bölümler onlarsız da geçilecek şekilde ayarlanır.</p>`, true);
+    <p class="foot">Madalya yalnızca boss'lardan gelir: ilk yenişte bir, üç yıldızla bir tane daha.<br />Yükseltmeler iki modda da geçerlidir. Düşmanlar hasar ve atış hızı yükseltmelerinin yarısı kadar güçlenir; bölümler yükseltmesiz de geçilecek şekilde ayarlanır.</p>`, true);
 }
 
 function showThemes(): void {
@@ -299,6 +313,11 @@ interface Outcome {
   medals: number;
   stars: number;
   first: boolean;
+  score: number;
+  record: boolean;
+  /** Threat the level was played at, and what it is now. */
+  threat: number;
+  threatNow: number;
 }
 
 function showResult(o: Outcome): void {
@@ -310,16 +329,20 @@ function showResult(o: Outcome): void {
   const pct = Math.min(100, Math.round((s.z / def.length) * 100));
   const where = def.mode === 'defense' ? `dalga ${Math.max(1, s.wave)}/${def.waves.length}` : `yolun %${pct} kadarı`;
   const lostTitle = def.mode === 'defense' ? 'Barikat düştü' : 'Birlik düştü';
+  const threatNote = o.threatNow > o.threat ? (s.lost === 0 ? 'kayıpsız: +2' : 'temiz geçiş: +1')
+    : o.threatNow < o.threat ? 'yenilgi: −1, ödül de düşer' : o.won ? 'kayıp fazla: değişmedi' : 'en düşük seviyede';
   show(`<div class="result">
     <h1 class="d ${o.won ? 'win' : 'lose'}">${o.won ? 'Bölüm geçildi' : lostTitle}</h1>
     ${o.won ? starsHtml(o.stars, 'big') : `<p class="tagline">${MODE_NAME[def.mode]} ${def.n} · ${where}</p>`}
     <div class="gap"></div>
     <div class="panel cut">
       ${o.won ? `<div class="stat"><span>Kalan ${theme.unitsName}</span><b>${s.n}</b></div>` : ''}
-      <div class="stat"><span>En kalabalık an</span><b>${s.peak}</b></div>
+      <div class="stat"><span>Kaybedilen ${theme.unitsName}</span><b>${s.lost}</b></div>
       <div class="stat"><span>Yok edilen düşman</span><b>${s.kills}</b></div>
-      <div class="stat"><span>Kazanılan altın${o.won && !o.first ? ' (tekrar)' : ''}</span><b>+${o.coins}</b></div>
+      ${o.won ? `<div class="stat"><span>Skor<small>tehdit ${threatText(o.threat)}</small></span><b>${o.record ? '<em>rekor</em>' : ''}${numText(o.score)}</b></div>` : ''}
+      <div class="stat"><span>Kazanılan altın${o.won && !o.first ? ' (tekrar)' : ''}<small>${mulText(threatReward(o.threat))}</small></span><b>+${o.coins}</b></div>
       ${o.medals ? `<div class="stat gain"><span>Boss madalyası</span><b>+${o.medals}</b></div>` : ''}
+      <div class="stat${o.threatNow > o.threat ? ' gain' : ''}"><span>Tehdit<small>${threatNote}</small></span><b>${o.threatNow === o.threat ? threatText(o.threat) : `${threatText(o.threat)} → ${threatText(o.threatNow)}`}</b></div>
     </div>
     <div class="stack">
       ${o.won ? '<button class="btn primary cut" data-act="next-level">Sonraki bölüm</button>' : '<button class="btn primary cut" data-act="retry">Tekrar dene</button>'}
@@ -346,7 +369,7 @@ function startLevel(n: number, gm: GameMode = save.mode): void {
     }
     demo = false;
     fx.clear();
-    sim = new Sim(def, simCfg());
+    sim = new Sim(def, simCfg(gm));
     aim = 0;
     screen.hidden = true;
     hud.hidden = false;
@@ -358,6 +381,7 @@ function startLevel(n: number, gm: GameMode = save.mode): void {
     el('hud-toast').hidden = true;
     el('hud-alarm').hidden = true;
     el('hud-boss-name').textContent = theme.enemyNames.boss;
+    el('hud-guard-name').textContent = theme.guardName;
     hintOn = n <= 2;
     el('hud-hint').hidden = !hintOn;
     const intro = introFor(n, gm);
@@ -383,8 +407,12 @@ function finish(): void {
   const def = s.def;
   const tr = trackOf(save, def.mode);
   const won = s.status === 'won';
-  const mul = 1 + 0.1 * save.up.coin;
+  const threat = tr.threat;
+  const run = { won, lost: s.lost, peak: s.peak };
+  const mul = (1 + 0.1 * save.up.coin) * threatReward(threat);
   const first = def.n >= tr.level;
+  let score = 0;
+  let record = false;
   let coins: number;
   let stars = 0;
   let medals = 0;
@@ -395,6 +423,10 @@ function finish(): void {
     if (def.boss) medals = (first ? 1 : 0) + (stars === 3 && before < 3 ? 1 : 0);
     tr.stars[def.n - 1] = Math.max(before, stars);
     for (let i = 0; i < def.n; i++) tr.stars[i] ??= 0;
+    score = levelScore(def.n, def.par, s.n, isClean(run), threat);
+    record = score > (tr.scores[def.n - 1] ?? 0);
+    if (record) tr.scores[def.n - 1] = score;
+    for (let i = 0; i < def.n; i++) tr.scores[i] ??= 0;
     if (first) tr.level = def.n + 1;
     // Prepare the next level while the result screen is up.
     window.setTimeout(() => getLevel(save.seed, def.n + 1, def.mode), 700);
@@ -402,10 +434,12 @@ function finish(): void {
     const done = def.mode === 'defense' ? s.wave / Math.max(1, def.waves.length) : s.z / def.length;
     coins = Math.round(def.coinBase * 0.25 * Math.min(1, done) * mul);
   }
+  tr.threat = nextThreat(threat, run);
+  if (tr.threat > tr.best) tr.best = tr.threat;
   save.coins += coins;
   save.medals += medals;
   persist();
-  showResult({ won, coins, medals, stars, first });
+  showResult({ won, coins, medals, stars, first, score, record, threat, threatNow: tr.threat });
 }
 
 function toast(text: string): void {
@@ -443,7 +477,12 @@ function handle(e: SimEvent): void {
     case 'gate': {
       const col = e.op.t === 'rate' || e.op.t === 'dmg' ? GATE_COLORS.buff : e.good ? GATE_COLORS.good : GATE_COLORS.bad;
       const cap = opCaption(e.op);
-      fx.text(s.x, s.z + 1, cap ? `${cap} ${opText(e.op)}` : opText(e.op), col, cap ? 0.9 : 1.5, s.guards.length ? 6.2 : 3.6);
+      const what = cap ? `${cap} ${opText(e.op)}` : opText(e.op);
+      fx.text(s.x, s.z + 1, e.hidden ? `? ${what}` : what, col, cap ? 0.9 : 1.5, s.guards.length ? 6.2 : 3.6);
+      if (e.hidden) {
+        fx.ring(s.x, s.z, 3.5, GATE_COLORS.mystery);
+        if (loud) toast(e.good ? `Gizli kapı tuttu · ${what}` : `Gizli kapı boş çıktı · ${what}`);
+      }
       fx.screenFlash(col, 0.22);
       if (loud) audio.gate(e.good);
       break;
@@ -472,8 +511,16 @@ function handle(e: SimEvent): void {
       fx.ring(s.x, s.z, 3, '#7dff6b');
       fx.screenFlash('#7dff6b', 0.25);
       if (loud) {
-        toast(`${theme.guardName} birliğe katıldı`);
+        const g = s.guards[s.guards.length - 1];
+        toast(`${theme.guardName} ${e.src === 'cage' ? 'kurtuldu' : 'geldi'} · ${Math.round(g ? g.dur : 0)} sn kalacak`);
         audio.weapon();
+      }
+      break;
+    case 'guardLeave':
+      fx.puff(e.x, e.z, theme.guard.dark, 1.2);
+      if (loud) {
+        toast(`${theme.guardName} ayrıldı`);
+        audio.grow();
       }
       break;
     case 'guardHit':
@@ -554,15 +601,28 @@ function handle(e: SimEvent): void {
 }
 
 let lastHud = '';
+
+function callGuard(): void {
+  if (sim && !demo && mode === 'play') sim.callGuard();
+}
+
 function updateHud(): void {
   const s = sim!;
   el('hud-progress').style.width = `${Math.min(100, (s.z / s.def.length) * 100).toFixed(1)}%`;
   const buffs: string[] = [];
   if (s.rateBuff > 1.001) buffs.push(`hız ×${s.rateBuff.toFixed(2)}`);
   if (s.dmgBuff > 1.001) buffs.push(`hasar ×${s.dmgBuff.toFixed(2)}`);
-  const key = `${s.tier}|${buffs.join(' ')}|${s.coins}|${s.hazards.length > 0}`;
+  // The called guard: ready, counting down, or spent.
+  const called = s.guardCalled ? s.guards.find((g) => g.src === 'call') : undefined;
+  const gs = !s.cfg.guard ? 'none' : s.guardReady ? 'ready' : called ? `on${Math.ceil(called.left)}` : 'used';
+  const key = `${s.tier}|${buffs.join(' ')}|${s.coins}|${s.hazards.length > 0}|${gs}`;
+  if (called) el('hud-guard-bar').style.width = `${Math.max(0, (called.left / called.dur) * 100).toFixed(1)}%`;
   if (key !== lastHud) {
     lastHud = key;
+    const gb = el('hud-guard');
+    gb.hidden = gs === 'none';
+    gb.className = `guard-btn cut ${gs === 'ready' ? '' : called ? 'active' : 'used'}`;
+    el('hud-guard-state').textContent = gs === 'ready' ? 'çağır' : called ? `${Math.ceil(called.left)} sn` : 'kullanıldı';
     el('hud-weapon').textContent = theme.weapons[s.tier - 1].name;
     el('hud-buffs').textContent = buffs.join(' · ');
     el('hud-coins').textContent = String(save.coins + s.coins);
@@ -706,6 +766,7 @@ window.addEventListener('keydown', (e) => {
     e.preventDefault();
     if (mode === 'menu' && !screen.classList.contains('solid')) act('play');
     else if (mode === 'card') beginPlay();
+    else if (mode === 'play') callGuard();
     else if (mode === 'pause') act('resume');
     else if (mode === 'result') act(sim?.status === 'won' ? 'next-level' : 'retry');
   }
@@ -757,6 +818,7 @@ function act(name: string, target?: HTMLElement): void {
     case 'themes': showThemes(); break;
     case 'settings': resetArmed = false; showSettings(); break;
     case 'pause': if (mode === 'play') showPause(); break;
+    case 'guard': callGuard(); break;
     case 'resume':
       screen.hidden = true;
       mode = 'play';
@@ -882,6 +944,7 @@ requestAnimationFrame(frame);
   start: startLevel,
   aim: (x: number) => { aim = x; },
   auto: (v: boolean) => { autoPlay = v; },
+  call: callGuard,
   theme: (id: string) => { save.theme = id; applyTheme(); },
   speed: (k: number) => { timeScale = k; },
   sprites: () => buildSprites(theme),

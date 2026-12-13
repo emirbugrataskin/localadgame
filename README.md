@@ -12,9 +12,15 @@ Telefon reklamlarındaki koşu-ateş oyunu; bu sefer gerçekten oynanıyor. Rekl
 - Silahların menzil sınırı yoktur: görünen her düşman vurulabilir.
 - Düşmandan kaçılmaz. Öldürülmeyen düşman yaklaşınca birliğe yönelir ve mutlaka hasar verir.
 - Hareketli kapılar tek parça kayar; iki seçenek her zaman yan yanadır.
+- Sayı kapılarının hepsi mavidir: hangisinin iyi olduğunu renk değil, üstündeki sayı söyler.
+- **Gizli kapı** (`?`, 7. bölümden itibaren): içinden ne çıkacağı geçince belli olur. Yarıdan biraz fazla ihtimalle yandaki kapının 1,6–2,1 katı kazandırır, yoksa ordunun %10–25'ini götürür.
 - **Boss'lar** (her 5. bölüm) üç evrelidir. Yere kırmızı şerit düşünce o şeritten çıkmak gerekir; evre değişiminde korumalar gelir ve onlar ölene kadar boss kalkanlıdır.
-- **Muhafız:** yolda kafeste duran ağır birim. Kafes sandıktan çok daha sağlamdır; kırılırsa muhafız birliğe katılır, hasarı önce o alır ve ateş gücü ekler (en çok 3).
-- **Madalya** yalnızca boss'lardan gelir (ilk yeniş +1, üç yıldız +1). Madalyayla alınan yükseltmeler: bölüme muhafızla başlamak ve bir üst silahla başlamak.
+- **Muhafız:** süreli bir ağır birim. Yanındayken hasarı önce o alır (birliğin %35'i kadar) ve birliğin dörtte biri kadar ateş gücü ekler; süresi dolunca gider.
+  - *Kafesten çıkan* kendiliğinden gelir ve bölüm süresinin dörtte biri kadar kalır.
+  - *Madalyayla alınan* bölümde bir kez, sağ alttaki butonla (ya da boşluk tuşuyla) çağrılır; yükseltme seviyesine göre bölümün 1/5'i, 1/4'ü ya da 1/3'ü kadar kalır.
+- **Madalya** yalnızca boss'lardan gelir (ilk yeniş +1, üç yıldız +1). Madalyayla alınan yükseltmeler: çağrılabilir muhafız ve bir üst silahla başlamak.
+- **Tehdit seviyesi** (mod başına): bölümü kayıpsız geçmek +2, en fazla %8 kayıpla geçmek +1, yenilgi −1. Her kademe düşman canını %4, altını %5, skoru %10 değiştirir; yani bilerek kötü oynamak yalnızca ödülü düşürür. Düşmanlar ayrıca hasar ve atış hızı yükseltmelerinin yarısı kadar güçlenir.
+- **Skor:** geçilen her bölüm için, kalan askerin bölümün beklenen ordusuna oranı × bölüm × tehdit; temiz geçiş %25 fazlası. Bölüm başına en iyi skor saklanır.
 
 ## Telefona kurmak
 
@@ -33,6 +39,7 @@ npm install
 npm run dev      # geliştirme sunucusu
 npm test         # üretici, adalet ve kayıt testleri
 npm run balance -- ALFA-1234 1 30 defense   # bir tohumun bölümlerini bota oynatıp döker
+npm run career -- ALFA-1234 30              # tehdit kurallarıyla baştan sona oynatır (dört oyuncu tipi)
 npm run build    # dist/ klasörüne üretim derlemesi
 ```
 
@@ -57,16 +64,18 @@ npm run build    # dist/ klasörüne üretim derlemesi
 - Her dalga, iyi oynayan birinin o noktadaki ordusuna göre boyutlanır.
 - Her 5. bölüm boss'tur, boss'tan sonraki bölüm daha yumuşaktır.
 - Savunmada her şey birliğin bant üzerindeki konumuna göre dizilir: bir sıra = bir kapı, bir dalga, bazen bir sandık ya da kafes. Son düşman ölünce bölüm biter.
-- Yeni mekanikler kademeli açılır: eksi kapılar ve sandıklar (2), koşucular (3), çarpanlar (4), variller ve güç kapıları (6), iri düşmanlar (8), kafesteki muhafız (9), büyüyen kapılar (11), hareketli kapılar (14), bombacılar (16).
+- Yeni mekanikler kademeli açılır: eksi kapılar ve sandıklar (2), koşucular (3), çarpanlar (4), variller ve güç kapıları (6), gizli kapı (7), iri düşmanlar (8), kafesteki muhafız (9), büyüyen kapılar (11), hareketli kapılar (14), bombacılar (16).
 
 ### Adalet ayarı
 
 Üretilen bölüm önce bir bota oynatılır (`src/gen/tune.ts`). Düşman canı şu iki koşul sağlanana kadar ölçeklenir:
 
-1. İyi kapıları seçen bot, kısılmış ateş gücüyle bile bölümü geçer.
+1. İyi kapıları seçen bot tam ateş gücüyle bölümü geçer, ama yolda ordusunun belli bir payını kaybeder (1. bölümde en fazla %6, 17. bölümden sonra %22). Kayıpsız geçiş varsayılan değil, başarıdır.
 2. Kötü kapıları seçen bot geçemez (4. bölümden itibaren).
 
-Boss bölümlerinde yol ve boss ayrı ayrı ayarlanır: önce yol, sonra şeritlerden kaçan botun boss'u yenebildiği en yüksek boss canı. Bot kafesleri görmezden gelir ve ayar yükseltmesiz yapılır; yani muhafızlar ve yükseltmeler bölümü geçmek için şart değil, saf avantajdır.
+Boss bölümlerinde yol ve boss ayrı ayrı ayarlanır: önce yol, sonra şeritlerden kaçan botun en fazla %12 daha kayıpla yenebildiği en yüksek boss canı. Bot kafesleri ve gizli kapıları görmezden gelir, ayar yükseltmesiz yapılır.
+
+Kayıplar kademeli değil diktir: düşman %10 güçlenince az kayıplı bir bölüm kaybedilen bir bölüme dönebilir (asker hem can hem ateş gücü olduğu için). Bu yüzden oyuncuya göre ayar küçük adımlarla, tehdit seviyesiyle yapılır (`src/core/threat.ts`).
 
 Kısma oranı bölüm ilerledikçe azalır; zorluk buradan gelir. Simülasyon sabit adımlıdır ve cihazdan cihaza değişebilen matematik fonksiyonlarını kullanmaz, bu yüzden sonuç her yerde aynıdır.
 

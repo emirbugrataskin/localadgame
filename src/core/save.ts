@@ -3,6 +3,7 @@
 
 import type { GameMode } from '../sim/types';
 import { randomSeed, hashStr } from './rng';
+import { THREAT_MAX, THREAT_MIN } from './threat';
 
 export type UpgradeId = 'sol' | 'dmg' | 'rate' | 'coin' | 'guard' | 'arsenal';
 
@@ -25,8 +26,8 @@ export const UPGRADES: UpgradeDef[] = [
   { id: 'rate', name: 'Atış Hızı', desc: 'Daha sık ateş et', max: 10, cur: 'coin', base: 50, effect: (l) => `+%${l * 3} hız` },
   { id: 'coin', name: 'Ganimet', desc: 'Bölümlerden daha çok altın', max: 10, cur: 'coin', base: 40, effect: (l) => `+%${l * 10} altın` },
   {
-    id: 'guard', name: 'Muhafız', desc: 'Her bölüme ağır bir muhafızla başla', max: 3, cur: 'medal', base: 0, prices: [2, 4, 6],
-    effect: (l) => ['yok', 'hafif zırh', 'ağır zırh', 'tam zırh'][l],
+    id: 'guard', name: 'Muhafız', desc: 'Bölümde bir kez, butonla çağır', max: 3, cur: 'medal', base: 0, prices: [2, 4, 6],
+    effect: (l) => ['yok', 'bölümün 1/5’i kadar kalır', 'bölümün 1/4’ü kadar kalır', 'bölümün 1/3’ü kadar kalır'][l],
   },
   {
     id: 'arsenal', name: 'Cephanelik', desc: 'Bölüme bir üst silahla başla', max: 2, cur: 'medal', base: 0, prices: [3, 5],
@@ -45,6 +46,12 @@ export interface Track {
   level: number;
   /** Stars per level; index 0 is level 1. */
   stars: number[];
+  /** Best score per level. */
+  scores: number[];
+  /** Threat level: rises with clean wins, see core/threat.ts. */
+  threat: number;
+  /** Highest threat level reached. */
+  best: number;
 }
 
 /** One seed's progress: the two modes advance separately. */
@@ -71,7 +78,7 @@ export interface Save {
 
 const KEY = 'lag-save-v1';
 
-const freshTrack = (): Track => ({ level: 1, stars: [] });
+const freshTrack = (): Track => ({ level: 1, stars: [], scores: [], threat: 0, best: 0 });
 const freshWorld = (): World => ({ attack: freshTrack(), defense: freshTrack() });
 
 export function freshSave(): Save {
@@ -90,7 +97,12 @@ function track(raw: unknown): Track {
   if (!raw || typeof raw !== 'object') return freshTrack();
   const w = raw as Record<string, unknown>;
   const stars = Array.isArray(w.stars) ? w.stars.slice(0, 5000).map((s) => int(s, 0, 3, 0)) : [];
-  return { level: int(w.level, 1, 100000, 1), stars };
+  const scores = Array.isArray(w.scores) ? w.scores.slice(0, 5000).map((s) => int(s, 0, 1e7, 0)) : [];
+  const level = int(w.level, 1, 100000, 1);
+  // Saves from before threat existed: a player who got this far was not being
+  // pushed, so start them partway up instead of at zero.
+  const threat = int(w.threat, THREAT_MIN, THREAT_MAX, Math.min(8, Math.floor((level - 1) / 3)));
+  return { level, stars, scores, threat, best: int(w.best, Math.max(0, threat), THREAT_MAX, Math.max(0, threat)) };
 }
 
 /** Accepts anything and returns a well-formed save, or null if it is not one. */

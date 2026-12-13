@@ -30,7 +30,7 @@ describe('level generator', () => {
     // A change here means players' worlds changed under them. If that is
     // intended, bump GEN_VERSION in src/gen/level.ts and update the values.
     const print = MODES.map((m) => [1, 12, 40].map((n) => hashStr(JSON.stringify(generateLevel('ALFA-1234', n, m)))));
-    expect({ version: GEN_VERSION, print }).toEqual({ version: 2, print: FINGERPRINT });
+    expect({ version: GEN_VERSION, print }).toEqual({ version: 3, print: FINGERPRINT });
   });
 
   it('builds well-formed levels far into the game, in both modes', () => {
@@ -84,6 +84,21 @@ describe('fairness tuner', () => {
       }
     }, 180_000);
 
+    it(`${mode}: a well-played level still costs soldiers more often than not`, () => {
+      let costly = 0;
+      let total = 0;
+      for (const seed of SEEDS) {
+        for (let n = 6; n <= 30; n++) {
+          const r = play(buildLevel(seed, n, mode), 'good');
+          total++;
+          if (r.lost > 0) costly++;
+          // ...but never most of the army.
+          expect(r.lost, `${seed} ${mode} ${n}`).toBeLessThan(r.peak * 0.5);
+        }
+      }
+      expect(costly / total).toBeGreaterThan(0.6);
+    }, 180_000);
+
     it(`${mode}: still holds deep into the game`, () => {
       for (const n of [55, 90, 150]) {
         const def = buildLevel('ALFA-1234', n, mode);
@@ -98,7 +113,7 @@ describe('fairness tuner', () => {
 function bare(over: Partial<LevelDef> = {}): LevelDef {
   return {
     seed: 'TEST', mode: 'attack', n: 1, length: 400, spawns: [], waves: [], startTier: 1, maxTier: 1,
-    hpScale: 1, bossScale: 1, par: 1, guard: { hp: 10, pow: 3 }, coinBase: 0, biome: 0, ...over,
+    hpScale: 1, bossScale: 1, par: 1, guard: { secs: 80 }, coinBase: 0, biome: 0, ...over,
   };
 }
 const loud = { startSoldiers: 20, dmgMul: 1, rateMul: 1 };
@@ -182,14 +197,80 @@ describe('simulation', () => {
       for (const e of sim.events) if (e.t === 'guard' || e.t === 'guardDown') seen.push(e.t);
       sim.events.length = 0;
       if (sim.enemies.length === 1 && sim.guards.length === 1 && sim.z > 95) {
-        // First hit landed: the guard (10) soaked all 6.
+        // First hit landed: the guard (7, a third of the squad) soaked all 6.
         expect(sim.n).toBe(20);
-        expect(sim.guards[0].hp).toBe(4);
+        expect(sim.guards[0].hp).toBe(1);
       }
     }
-    // Second hit of 9: the guard's last 4, then 5 soldiers.
+    // Second hit of 9: the guard's last point, then 8 soldiers.
     expect(seen).toEqual(['guard', 'guardDown']);
-    expect(sim.n).toBe(15);
+    expect(sim.n).toBe(12);
+  });
+
+  it('lends guards for a while: a freed one comes by itself, a bought one when called, once', () => {
+    const def = bare({ guard: { secs: 12 }, spawns: [{ k: 'crate', x: 0, z: 30, hp: 1, dmg: 1, reward: { t: 'guard' } }] });
+    // No upgrade: nothing to call.
+    const plain = new Sim(def, loud);
+    expect(plain.guardReady).toBe(false);
+    expect(plain.callGuard()).toBe(false);
+
+    const sim = new Sim(def, { ...loud, guard: 3 });
+    expect(sim.guards).toHaveLength(0);
+    expect(sim.firepower).toBe(20);
+    expect(sim.callGuard()).toBe(true);
+    expect(sim.callGuard()).toBe(false);
+    expect(sim.guards.map((g) => [g.src, g.dur])).toEqual([['call', 12]]);
+    // A guard fires like a quarter of the squad it stands with.
+    expect(sim.firepower).toBe(25);
+    let freedAt = -1;
+    const left: number[] = [];
+    for (let i = 0; i < 60 * 30; i++) {
+      sim.step();
+      for (const e of sim.events) {
+        if (e.t === 'guard' && e.src === 'cage') freedAt = sim.t;
+        if (e.t === 'guardLeave') left.push(sim.t);
+      }
+      sim.events.length = 0;
+    }
+    // The freed guard stays three quarters of the guard time (9 s) from when it
+    // was freed; the called one its full 12 s.
+    expect(freedAt).toBeGreaterThan(0);
+    expect(freedAt).toBeLessThan(3);
+    expect(left).toHaveLength(2);
+    expect(left[0]).toBeCloseTo(freedAt + 9, 1);
+    expect(left[1]).toBeCloseTo(12, 1);
+    expect(sim.guards).toHaveLength(0);
+    expect(sim.firepower).toBe(sim.n);
+  });
+
+  it('keeps a mystery pane secret until the squad walks through it', () => {
+    const def = bare({
+      spawns: [{ k: 'gate', z: 30, panes: [{ x: -2.5, w: 5, op: { t: 'add', v: 4 } }, { x: 2.5, w: 5, op: { t: 'add', v: 33 }, hidden: true }] }],
+    });
+    const sim = new Sim(def, loud);
+    let seen: SimEvent | undefined;
+    for (let i = 0; i < 60 * 8; i++) {
+      sim.targetX = 2.5;
+      // The bots never count on it: both go for the pane they can read.
+      if (sim.gates[0] && !sim.gates[0].done && sim.gates[0].z - sim.z < 5) {
+        const probe = new Sim(def, loud);
+        probe.z = sim.z; probe.gates = sim.gates;
+        botSteer(probe, 'bad');
+        expect(probe.targetX).toBeLessThan(0);
+      }
+      sim.step();
+      for (const e of sim.events) if (e.t === 'gate') seen = e;
+      sim.events.length = 0;
+    }
+    expect(seen).toMatchObject({ t: 'gate', hidden: true, good: true, op: { t: 'add', v: 33 } });
+    expect(sim.n).toBe(53);
+  });
+
+  it('scales enemy health with the player-side multiplier', () => {
+    const def = bare({ hpScale: 1.5, spawns: [{ k: 'enemy', kind: 'grunt', x: 0, z: 20, hp: 10, dmg: 1, speed: 1 }] });
+    const sim = new Sim(def, { ...loud, hpMul: 1.2 });
+    sim.step();
+    expect(sim.enemies[0].maxHp).toBeCloseTo(18, 9);
   });
 
   it('makes the boss punish a squad that stays in a marked lane', () => {
@@ -218,6 +299,6 @@ describe('simulation', () => {
 });
 
 const FINGERPRINT: number[][] = [
-  [2221710297, 3962427882, 4242646276],
-  [2829099271, 2380739922, 1500609330],
+  [2550299714, 3535295309, 1848980571],
+  [4161258009, 2286000378, 240987549],
 ];

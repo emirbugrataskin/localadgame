@@ -21,6 +21,8 @@ function aim(sim: Sim, mode: BotMode): number {
     let pick = 0;
     let pv = good ? -1e18 : 1e18;
     for (let i = 0; i < g.panes.length; i++) {
+      // Mystery panes are a gamble the tuner does not count on.
+      if (g.panes[i].hidden) continue;
       const v = opValue(g.panes[i].op, sim.n);
       if (good ? v > pv : v < pv) { pv = v; pick = i; }
     }
@@ -119,6 +121,7 @@ export interface BotResult {
   won: boolean;
   n: number;
   peak: number;
+  lost: number;
   time: number;
 }
 
@@ -128,5 +131,5 @@ export function runBot(sim: Sim, mode: BotMode, maxSeconds = 300): BotResult {
     botSteer(sim, mode);
     sim.step();
   }
-  return { won: sim.status === 'won', n: sim.n, peak: sim.peak, time: sim.t };
+  return { won: sim.status === 'won', n: sim.n, peak: sim.peak, lost: sim.lost, time: sim.t };
 }
