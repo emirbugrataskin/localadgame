@@ -1,0 +1,530 @@
+// Draws the simulation with fake perspective: everything is a flat sprite,
+// scaled and placed by its distance down the road.
+
+import { hashStr, mix } from '../core/rng';
+import type { Sim } from '../sim/sim';
+import { ROAD_HALF, type Op, type Reward } from '../sim/types';
+import type { Biome, Theme } from '../themes/theme';
+import type { Fx } from './fx';
+import { FRAMES, buildSprites, type Sprite, type SpriteSet } from './sprites';
+
+const K = 0.075; // perspective strength
+const FAR = 52; // how far things on the road are drawn
+const HORIZON = 420; // how far the ground itself is drawn
+const MAX_VIS = 60;
+const FONT = 'ui-rounded, "SF Pro Rounded", "Nunito", system-ui, -apple-system, "Segoe UI", sans-serif';
+
+export const GATE_COLORS = { good: '#2f9bff', bad: '#ff4747', buff: '#ffb629' };
+
+export function opText(op: Op): string {
+  switch (op.t) {
+    case 'add': return op.v >= 0 ? `+${op.v}` : `−${-op.v}`;
+    case 'mul': return `×${op.v}`;
+    case 'div': return `÷${op.v}`;
+    default: return `+${op.v}%`;
+  }
+}
+export function opCaption(op: Op): string {
+  return op.t === 'rate' ? 'ATIŞ HIZI' : op.t === 'dmg' ? 'HASAR' : '';
+}
+function opColor(op: Op): string {
+  if (op.t === 'rate' || op.t === 'dmg') return GATE_COLORS.buff;
+  if (op.t === 'div' || (op.t === 'add' && op.v < 0)) return GATE_COLORS.bad;
+  return GATE_COLORS.good;
+}
+export function rewardText(r: Reward): string {
+  switch (r.t) {
+    case 'weapon': return 'SİLAH ▲';
+    case 'soldiers': return `+${r.v}`;
+    case 'rate': return `HIZ +${r.v}%`;
+    case 'coins': return `${r.v} ALTIN`;
+  }
+}
+function rewardColor(r: Reward): string {
+  return r.t === 'weapon' ? '#b06bff' : r.t === 'soldiers' ? GATE_COLORS.good : r.t === 'rate' ? GATE_COLORS.buff : '#f2c230';
+}
+
+interface Item {
+  z: number;
+  kind: number; // 0 unit, 1 enemy, 2 gate, 3 crate, 4 barrel, 5 bullet
+  ref: unknown;
+  x: number;
+  f: number;
+}
+
+export class Renderer {
+  private g: CanvasRenderingContext2D;
+  private W = 0;
+  private H = 0;
+  private dpr = 1;
+  private cx = 0;
+  private hy = 0;
+  private by = 0;
+  private unit = 0;
+  private camZ = 0;
+  private sx = 0;
+  private sy = 0;
+  private theme!: Theme;
+  private sprites!: SpriteSet;
+  private biome!: Biome;
+  private biomeIdx = -1;
+  private backdrop: HTMLCanvasElement | null = null;
+  private items: Item[] = [];
+  private itemN = 0;
+  private shownN = 0;
+  // projection outputs
+  private px = 0;
+  private py = 0;
+  private ps = 0;
+
+  constructor(private canvas: HTMLCanvasElement, theme: Theme) {
+    this.g = canvas.getContext('2d', { alpha: false })!;
+    this.setTheme(theme);
+    this.resize();
+  }
+
+  setTheme(theme: Theme): void {
+    this.theme = theme;
+    this.sprites = buildSprites(theme);
+    this.biomeIdx = -1;
+  }
+
+  resize(): void {
+    const r = this.canvas.getBoundingClientRect();
+    this.dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(1, Math.round(r.width * this.dpr));
+    const h = Math.max(1, Math.round(r.height * this.dpr));
+    if (w === this.W && h === this.H) return;
+    this.W = this.canvas.width = w;
+    this.H = this.canvas.height = h;
+    this.cx = w / 2;
+    this.hy = h * 0.15;
+    this.by = h * 0.82;
+    this.unit = (w * 0.93) / (ROAD_HALF * 2);
+    this.backdrop = null;
+  }
+
+  private setBiome(idx: number): void {
+    const list = this.theme.biomes;
+    const i = ((idx % list.length) + list.length) % list.length;
+    if (i === this.biomeIdx && this.backdrop) return;
+    this.biomeIdx = i;
+    this.biome = list[i];
+    this.backdrop = this.buildBackdrop();
+  }
+
+  /** Sky and distant hills, drawn once per biome and size. */
+  private buildBackdrop(): HTMLCanvasElement {
+    const c = document.createElement('canvas');
+    c.width = this.W;
+    c.height = Math.ceil(this.hy) + 2;
+    const g = c.getContext('2d')!;
+    const b = this.biome;
+    const grad = g.createLinearGradient(0, 0, 0, c.height);
+    grad.addColorStop(0, b.skyTop);
+    grad.addColorStop(1, b.skyBot);
+    g.fillStyle = grad;
+    g.fillRect(0, 0, c.width, c.height);
+    const seed = hashStr(this.theme.id + b.name);
+    for (let layer = 0; layer < 2; layer++) {
+      const amp = c.height * (layer === 0 ? 0.3 : 0.17);
+      const base = c.height * (layer === 0 ? 0.72 : 0.86);
+      const p1 = (mix(seed, layer) % 628) / 100;
+      const p2 = (mix(seed, layer + 9) % 628) / 100;
+      g.beginPath();
+      g.moveTo(0, c.height);
+      for (let x = 0; x <= c.width; x += 6) {
+        const u = x / c.width;
+        const y = base - amp * (0.5 + 0.3 * Math.sin(u * 7 + p1) + 0.2 * Math.sin(u * 17 + p2));
+        g.lineTo(x, y);
+      }
+      g.lineTo(c.width, c.height);
+      g.closePath();
+      g.globalAlpha = layer === 0 ? 0.35 : 0.6;
+      g.fillStyle = b.ground;
+      g.fill();
+      g.globalAlpha = layer === 0 ? 0.3 : 0.2;
+      g.fillStyle = b.skyTop;
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    return c;
+  }
+
+  private proj(x: number, z: number): void {
+    const s = 1 / (1 + (z - this.camZ) * K);
+    this.ps = this.unit * s;
+    this.px = this.cx + x * this.ps + this.sx;
+    this.py = this.hy + (this.by - this.hy) * s + this.sy;
+  }
+
+  private push(z: number, kind: number, ref: unknown, x = 0, f = 0): void {
+    let it = this.items[this.itemN];
+    if (!it) {
+      it = { z, kind, ref, x, f };
+      this.items[this.itemN] = it;
+    } else {
+      it.z = z; it.kind = kind; it.ref = ref; it.x = x; it.f = f;
+    }
+    this.itemN++;
+  }
+
+  private sprite(sp: Sprite, x: number, z: number, scale = 1, flash = false, lift = 0): void {
+    this.proj(x, z);
+    const k = this.ps * scale;
+    const img = flash && sp.flash ? sp.flash : sp.img;
+    this.g.drawImage(img, this.px - sp.ax * k, this.py - sp.ay * k - lift * this.ps, sp.w * k, sp.h * k);
+  }
+
+  draw(sim: Sim, fx: Fx, time: number, dt: number): void {
+    const g = this.g;
+    const W = this.W;
+    const H = this.H;
+    this.setBiome(sim.def.biome);
+    const b = this.biome;
+    this.camZ = sim.z;
+    const sh = fx.shake * fx.shake * this.unit * 0.9;
+    this.sx = sh ? (Math.random() * 2 - 1) * sh : 0;
+    this.sy = sh ? (Math.random() * 2 - 1) * sh : 0;
+
+    // --- Background
+    g.drawImage(this.backdrop!, 0, 0);
+    g.fillStyle = b.ground;
+    g.fillRect(0, this.hy, W, H - this.hy);
+    const near = this.camZ - 6;
+    const far = this.camZ + HORIZON;
+    g.fillStyle = b.groundAlt;
+    for (let zi = Math.floor(near / 8) * 8; zi < far; zi += 8) {
+      this.proj(0, Math.max(zi, near));
+      const y1 = this.py;
+      this.proj(0, zi + 4);
+      g.fillRect(0, this.py, W, y1 - this.py);
+    }
+    // Road
+    this.quadZ(-ROAD_HALF, ROAD_HALF, near, far, b.road);
+    for (let zi = Math.floor(near / 6) * 6; zi < far; zi += 6) this.quadZ(-ROAD_HALF, ROAD_HALF, Math.max(zi, near), zi + 3, b.roadAlt);
+    this.quadZ(-ROAD_HALF - 0.28, -ROAD_HALF, near, far, b.edge);
+    this.quadZ(ROAD_HALF, ROAD_HALF + 0.28, near, far, b.edge);
+    g.globalAlpha = 0.55;
+    for (let zi = Math.floor(near / 4) * 4; zi < far; zi += 4) this.quadZ(-0.07, 0.07, Math.max(zi, near), zi + 1.8, b.line);
+    g.globalAlpha = 1;
+    this.finishLine(sim);
+    // Haze toward the horizon
+    const haze = g.createLinearGradient(0, this.hy, 0, this.hy + H * 0.1);
+    haze.addColorStop(0, b.skyBot);
+    haze.addColorStop(1, 'rgba(255,255,255,0)');
+    g.globalAlpha = 0.85;
+    g.fillStyle = haze;
+    g.fillRect(0, this.hy, W, H * 0.1);
+    g.globalAlpha = 1;
+
+    this.decor(near, this.camZ + FAR + 30);
+
+    // --- Things on the road, far to near
+    this.itemN = 0;
+    for (const gate of sim.gates) if (!gate.done) this.push(gate.z, 2, gate);
+    for (const e of sim.enemies) this.push(e.z, 1, e);
+    for (const c of sim.crates) this.push(c.z, 3, c);
+    for (const br of sim.barrels) this.push(br.z, 4, br);
+    for (const bl of sim.bullets) this.push(bl.z, 5, bl);
+    // The squad: a sunflower-packed blob whose size follows the head count.
+    const vis = Math.min(MAX_VIS, sim.n);
+    this.shownN += (vis - this.shownN) * Math.min(1, dt * 12);
+    const shown = sim.status === 'lost' ? 0 : Math.max(Math.min(vis, 1), Math.round(this.shownN));
+    const hw = sim.hw;
+    for (let i = 0; i < shown; i++) {
+      const rad = Math.sqrt((i + 0.5) / shown);
+      const a = i * 2.39996323;
+      this.push(sim.z + Math.sin(a) * rad * hw * 0.8 - hw * 0.25, 0, null, sim.x + Math.cos(a) * rad * hw * 0.95, i);
+    }
+    const items = this.items;
+    items.length = this.itemN;
+    items.sort((p, q) => q.z - p.z);
+
+    const walk = sim.status === 'run' ? time * (4 + sim.speed * 1.1) : 0;
+    const unitFrames = this.sprites.unit[sim.tier - 1];
+    for (let i = 0; i < this.itemN; i++) {
+      const it = items[i];
+      switch (it.kind) {
+        case 0:
+          this.sprite(unitFrames[Math.floor(walk + it.f * 1.37) % FRAMES], it.x, it.z, 0.82);
+          break;
+        case 1: this.enemy(it.ref as Sim['enemies'][0], sim, time); break;
+        case 2: this.gate(it.ref as Sim['gates'][0], sim, time); break;
+        case 3: this.crate(it.ref as Sim['crates'][0], sim); break;
+        case 4: {
+          const br = it.ref as Sim['barrels'][0];
+          this.sprite(this.sprites.barrel, br.x, br.z, 1, sim.t - br.hitT < 0.07);
+          break;
+        }
+        case 5: this.bullet(it.ref as Sim['bullets'][0]); break;
+      }
+    }
+
+    if (shown > 0) this.badge(sim);
+    this.particles(fx);
+
+    if (fx.flash > 0) {
+      g.globalAlpha = Math.min(0.5, fx.flash);
+      g.fillStyle = fx.flashColor;
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    }
+  }
+
+  /** A flat strip on the ground between two depths. */
+  private quadZ(x1: number, x2: number, z1: number, z2: number, color: string): void {
+    const g = this.g;
+    this.proj(x1, z1);
+    const ax = this.px;
+    const ay = this.py;
+    this.proj(x2, z1);
+    const bx = this.px;
+    this.proj(x2, z2);
+    const cx = this.px;
+    const cy = this.py;
+    this.proj(x1, z2);
+    g.beginPath();
+    g.moveTo(ax, ay);
+    g.lineTo(bx, ay);
+    g.lineTo(cx, cy);
+    g.lineTo(this.px, cy);
+    g.closePath();
+    g.fillStyle = color;
+    g.fill();
+  }
+
+  private finishLine(sim: Sim): void {
+    const z = sim.def.length;
+    if (z > this.camZ + FAR || z < this.camZ - 4) return;
+    const cells = 10;
+    for (let row = 0; row < 2; row++) {
+      for (let c = 0; c < cells; c++) {
+        const x = -ROAD_HALF + c;
+        this.quadZ(x, x + 1, z + row, z + row + 1, (c + row) % 2 === 0 ? '#ffffff' : '#20232b');
+      }
+    }
+  }
+
+  private decor(near: number, far: number): void {
+    const list = this.sprites.decor[this.biomeIdx];
+    const seed = hashStr(this.theme.id) + this.biomeIdx;
+    const step = 2.5;
+    for (let zi = Math.floor(far / step); zi * step > near; zi--) {
+      for (let side = -1; side <= 1; side += 2) {
+        const h = mix(seed, zi * 2 + (side > 0 ? 1 : 0));
+        if (h % 100 > 62) continue;
+        const sp = list[(h >>> 8) % list.length];
+        const x = side * (ROAD_HALF + 1.2 + sp.w * 0.5 + ((h >>> 12) % 100) / 16);
+        this.sprite(sp, x, zi * step);
+      }
+    }
+  }
+
+  private enemy(e: Sim['enemies'][0], sim: Sim, time: number): void {
+    const frames = this.sprites.enemy[e.kind];
+    const f = e.aggro ? Math.floor(time * (3 + e.speed * 1.4) + e.id * 1.7) % FRAMES : 0;
+    const sp = frames[f];
+    const flash = sim.t - e.hitT < 0.07;
+    this.sprite(sp, e.x, e.z, 1, flash);
+    if ((e.kind === 'brute' || e.kind === 'bomber') && e.hp < e.maxHp) {
+      this.bar(this.px, this.py - sp.ay * this.ps - this.ps * 0.1, this.ps * 1.4, e.hp / e.maxHp, '#ff5a4d');
+    }
+  }
+
+  private bar(x: number, y: number, w: number, frac: number, color: string): void {
+    const g = this.g;
+    const h = Math.max(3, w * 0.13);
+    g.fillStyle = 'rgba(10,12,18,0.75)';
+    g.fillRect(x - w / 2 - 1, y - 1, w + 2, h + 2);
+    g.fillStyle = color;
+    g.fillRect(x - w / 2, y, w * Math.max(0, Math.min(1, frac)), h);
+  }
+
+  private label(text: string, x: number, y: number, size: number, fill: string, weight = 800): void {
+    const g = this.g;
+    g.font = `${weight} ${Math.max(6, size)}px ${FONT}`;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.lineWidth = Math.max(2, size * 0.2);
+    g.strokeStyle = 'rgba(12,14,22,0.9)';
+    g.strokeText(text, x, y);
+    g.fillStyle = fill;
+    g.fillText(text, x, y);
+  }
+
+  private gate(gate: Sim['gates'][0], sim: Sim, time: number): void {
+    const g = this.g;
+    this.proj(0, gate.z);
+    const ps = this.ps;
+    const gy = this.py;
+    const ox = this.px;
+    const top = gy - 2.9 * ps;
+    for (const p of gate.panes) {
+      const x1 = ox + (p.x - p.w / 2) * ps;
+      const x2 = ox + (p.x + p.w / 2) * ps;
+      const col = opColor(p.op);
+      const hit = p.grow && sim.t - p.hitT < 0.08;
+      g.globalAlpha = hit ? 0.75 : 0.5;
+      g.fillStyle = col;
+      g.fillRect(x1, top, x2 - x1, gy - top);
+      g.globalAlpha = 0.9;
+      g.fillRect(x1, top, x2 - x1, ps * 0.5);
+      g.globalAlpha = 1;
+      g.fillStyle = 'rgba(16,18,28,0.85)';
+      g.fillRect(x1 - ps * 0.07, top, ps * 0.14, gy - top);
+      g.fillRect(x2 - ps * 0.07, top, ps * 0.14, gy - top);
+      const mx = (x1 + x2) / 2;
+      const cap = opCaption(p.op);
+      const size = Math.min(ps * 1.25, (x2 - x1) * 0.34);
+      this.label(opText(p.op), mx, gy - ps * (cap ? 1.25 : 1.45), size, '#ffffff', 900);
+      if (cap) this.label(cap, mx, gy - ps * 2.15, size * 0.42, '#ffffff');
+      if (p.grow) {
+        const bw = (x2 - x1) * 0.6;
+        const full = p.op.v >= p.grow.max;
+        this.bar(mx, gy - ps * 0.55, bw, full ? 1 : p.prog / p.grow.per, '#ffffff');
+        if (!full && Math.floor(time * 3) % 2 === 0) this.label('ATEŞ ET ▲', mx, gy - ps * 2.3, size * 0.36, '#fff3a0');
+        if (full) this.label('TAM', mx, gy - ps * 2.3, size * 0.36, '#b8ffb0');
+      }
+    }
+  }
+
+  private crate(c: Sim['crates'][0], sim: Sim): void {
+    const sp = this.sprites.crate;
+    this.sprite(sp, c.x, c.z, 1, sim.t - c.hitT < 0.07);
+    const ps = this.ps;
+    const topY = this.py - sp.ay * ps;
+    this.bar(this.px, topY - ps * 0.05, ps * 1.5, c.hp / c.maxHp, '#7dff6b');
+    const text = rewardText(c.reward);
+    const size = ps * 0.52;
+    const g = this.g;
+    g.font = `800 ${Math.max(6, size)}px ${FONT}`;
+    const tw = g.measureText(text).width + size * 0.9;
+    const y = topY - ps * 0.75;
+    g.fillStyle = rewardColor(c.reward);
+    g.beginPath();
+    g.roundRect(this.px - tw / 2, y - size * 0.75, tw, size * 1.5, size * 0.5);
+    g.fill();
+    g.lineWidth = Math.max(1.5, size * 0.12);
+    g.strokeStyle = 'rgba(12,14,22,0.9)';
+    g.stroke();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#10121c';
+    g.fillText(text, this.px, y + size * 0.04);
+  }
+
+  private bullet(b: Sim['bullets'][0]): void {
+    const g = this.g;
+    const st = this.theme.weapons[b.tier - 1].bullet;
+    this.proj(b.x, b.z);
+    const x2 = this.px;
+    const ps = this.ps;
+    const y2 = this.py - ps * 0.85;
+    if (st.kind === 'orb' || st.kind === 'rocket') {
+      const r = st.w * ps * (st.kind === 'rocket' ? 1 : 1.2);
+      g.globalAlpha = 0.4;
+      g.fillStyle = st.glow;
+      g.beginPath();
+      g.arc(x2, y2, r * 2.1, 0, 6.2832);
+      g.fill();
+      if (st.kind === 'rocket') {
+        this.proj(b.x, b.z - st.len * 2);
+        g.lineCap = 'round';
+        g.strokeStyle = st.glow;
+        g.lineWidth = r * 1.3;
+        g.beginPath();
+        g.moveTo(x2, y2);
+        g.lineTo(this.px, this.py - this.ps * 0.85);
+        g.stroke();
+      }
+      g.globalAlpha = 1;
+      g.fillStyle = st.color;
+      g.beginPath();
+      g.arc(x2, y2, r, 0, 6.2832);
+      g.fill();
+      return;
+    }
+    this.proj(b.x - (b.vx / b.vz) * st.len, b.z - st.len);
+    const x1 = this.px;
+    const y1 = this.py - this.ps * 0.85;
+    g.lineCap = 'round';
+    g.strokeStyle = st.glow;
+    g.globalAlpha = 0.45;
+    g.lineWidth = st.w * ps * 2.6;
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
+    g.globalAlpha = 1;
+    g.strokeStyle = st.color;
+    g.lineWidth = Math.max(1, st.w * ps);
+    g.beginPath();
+    g.moveTo(x1, y1);
+    g.lineTo(x2, y2);
+    g.stroke();
+  }
+
+  /** Head count above the squad. */
+  private badge(sim: Sim): void {
+    const g = this.g;
+    this.proj(sim.x, sim.z + sim.hw * 0.55);
+    const size = this.unit * 0.62;
+    const text = String(sim.n);
+    g.font = `900 ${size}px ${FONT}`;
+    const tw = g.measureText(text).width + size * 0.9;
+    const y = this.py - this.ps * 2.25;
+    g.fillStyle = this.theme.ui.accent2;
+    g.beginPath();
+    g.roundRect(this.px - tw / 2, y - size * 0.72, tw, size * 1.44, size * 0.72);
+    g.fill();
+    g.lineWidth = size * 0.12;
+    g.strokeStyle = 'rgba(12,14,22,0.9)';
+    g.stroke();
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillStyle = '#ffffff';
+    g.fillText(text, this.px, y + size * 0.05);
+  }
+
+  private particles(fx: Fx): void {
+    const g = this.g;
+    for (const p of fx.parts) {
+      if (p.z < this.camZ - 5) continue;
+      this.proj(p.x, p.z);
+      const ps = this.ps;
+      const y = this.py - p.y * ps;
+      const u = p.life / p.max;
+      if (p.kind === 'ring') {
+        const r = p.size * ps * (0.3 + 0.7 * u);
+        g.globalAlpha = (1 - u) * 0.8;
+        g.strokeStyle = p.color;
+        g.lineWidth = ps * 0.22 * (1 - u) + 1;
+        g.beginPath();
+        g.ellipse(this.px, y, r, r * 0.42, 0, 0, 6.2832);
+        g.stroke();
+      } else if (p.kind === 'puff') {
+        g.globalAlpha = (1 - u) * 0.85;
+        g.fillStyle = p.color;
+        g.beginPath();
+        g.arc(this.px, y, p.size * ps * (0.35 + 0.65 * u), 0, 6.2832);
+        g.fill();
+      } else {
+        g.globalAlpha = 1 - u * u;
+        g.fillStyle = p.color;
+        const s = p.size * ps;
+        g.fillRect(this.px - s / 2, y - s / 2, s, s);
+      }
+    }
+    g.globalAlpha = 1;
+    for (const t of fx.texts) {
+      this.proj(t.x, t.z);
+      const u = t.life / t.max;
+      const pop = u < 0.15 ? 0.6 + (u / 0.15) * 0.6 : 1.2 - Math.min(0.2, (u - 0.15) * 1.5);
+      g.globalAlpha = u > 0.7 ? (1 - u) / 0.3 : 1;
+      this.label(t.text, this.px, this.py - t.y * this.ps, this.unit * 0.8 * t.size * pop, t.color, 900);
+    }
+    g.globalAlpha = 1;
+  }
+}
