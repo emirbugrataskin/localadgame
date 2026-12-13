@@ -15,7 +15,8 @@ const MAX_VIS = 60;
 const FALLBACK = 'system-ui, -apple-system, "Segoe UI", sans-serif';
 const DANGER = '#ff3b30';
 
-export const GATE_COLORS = { good: '#2f9bff', bad: '#ff4747', buff: '#ffb629' };
+/** `good` and `bad` colour the feedback after a choice. On the road every number pane is the same blue. */
+export const GATE_COLORS = { good: '#2f9bff', bad: '#ff4747', buff: '#ffb629', mystery: '#8d5cf0' };
 
 export function opText(op: Op): string {
   switch (op.t) {
@@ -28,10 +29,9 @@ export function opText(op: Op): string {
 export function opCaption(op: Op): string {
   return op.t === 'rate' ? 'ATIŞ HIZI' : op.t === 'dmg' ? 'HASAR' : '';
 }
+/** Colour says what kind of pane it is, never whether it is the right one: that takes reading it. */
 function opColor(op: Op): string {
-  if (op.t === 'rate' || op.t === 'dmg') return GATE_COLORS.buff;
-  if (op.t === 'div' || (op.t === 'add' && op.v < 0)) return GATE_COLORS.bad;
-  return GATE_COLORS.good;
+  return op.t === 'rate' || op.t === 'dmg' ? GATE_COLORS.buff : GATE_COLORS.good;
 }
 export function rewardText(r: Reward): string {
   switch (r.t) {
@@ -302,7 +302,10 @@ export class Renderer {
           const gd = it.ref as Sim['guards'][0];
           const sp = this.sprites.guard[Math.floor(walk * 0.6 + it.f) % FRAMES];
           this.sprite(sp, it.x, it.z, 1, sim.t - gd.hitT < 0.09);
-          this.bar(this.px, this.py - sp.ay * this.ps - this.ps * 0.12, this.ps * 1.5, gd.hp / gd.max, '#7dff6b');
+          const by = this.py - sp.ay * this.ps - this.ps * 0.12;
+          this.bar(this.px, by, this.ps * 1.5, gd.hp / gd.max, '#7dff6b');
+          // Time left before it goes; blinks near the end.
+          if (gd.left > 3 || Math.floor(time * 6) % 2 === 0) this.bar(this.px, by + Math.max(4, this.ps * 0.22), this.ps * 1.5, gd.left / gd.dur, '#ffd34d');
           break;
         }
         case 7: this.sprite(this.sprites.barricade, it.x, it.z); break;
@@ -493,7 +496,7 @@ export class Renderer {
     for (const p of gate.panes) {
       const x1 = ox + (p.x - p.w / 2) * ps;
       const x2 = ox + (p.x + p.w / 2) * ps;
-      const col = opColor(p.op);
+      const col = p.hidden ? GATE_COLORS.mystery : opColor(p.op);
       const hit = p.grow && sim.t - p.hitT < 0.08;
       g.globalAlpha = hit ? 0.75 : 0.5;
       g.fillStyle = col;
@@ -505,8 +508,13 @@ export class Renderer {
       g.fillRect(x1 - ps * 0.07, top, ps * 0.14, gy - top);
       g.fillRect(x2 - ps * 0.07, top, ps * 0.14, gy - top);
       const mx = (x1 + x2) / 2;
-      const cap = opCaption(p.op);
       const size = Math.min(ps * 1.25, (x2 - x1) * 0.34);
+      if (p.hidden) {
+        const bob = Math.sin(time * 3 + gate.id) * 0.08;
+        this.label('?', mx, gy - ps * (1.45 + bob), size * 1.35, '#ffffff', 800);
+        continue;
+      }
+      const cap = opCaption(p.op);
       this.label(opText(p.op), mx, gy - ps * (cap ? 1.25 : 1.45), size, '#ffffff', 800);
       if (cap) this.label(cap, mx, gy - ps * 2.15, size * 0.42, '#ffffff');
       if (p.grow) {

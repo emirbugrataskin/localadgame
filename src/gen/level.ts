@@ -7,21 +7,21 @@
 import { Rng, hashStr, mix } from '../core/rng';
 import { opValue } from '../sim/sim';
 import {
-  BASE_SOLDIERS, DEF_SPEED, ROAD_HALF, VIEW,
+  BASE_SOLDIERS, DEF_SPEED, ROAD_HALF, RUN_SPEED, VIEW,
   type BossDef, type EnemyKind, type GameMode, type LevelDef, type Op, type PaneDef, type Reward, type Spawn,
 } from '../sim/types';
 import { FIRE_HALF, WEAPON_EST } from '../sim/weapons';
 
 /** Bump when generation changes, so cached tuning results are not reused. */
-export const GEN_VERSION = 2;
+export const GEN_VERSION = 3;
 
 export interface Features {
   sub: boolean; crate: boolean; runner: boolean; mul: boolean; barrel: boolean; buff: boolean;
-  brute: boolean; guard: boolean; mul3: boolean; grow: boolean; moving: boolean; bomber: boolean;
+  mystery: boolean; brute: boolean; guard: boolean; mul3: boolean; grow: boolean; moving: boolean; bomber: boolean;
 }
 
 export const UNLOCKS = {
-  sub: 2, crate: 2, runner: 3, mul: 4, barrel: 6, buff: 6, brute: 8, guard: 9, mul3: 10, grow: 11, moving: 14, bomber: 16,
+  sub: 2, crate: 2, runner: 3, mul: 4, barrel: 6, buff: 6, mystery: 7, brute: 8, guard: 9, mul3: 10, grow: 11, moving: 14, bomber: 16,
 } as const;
 
 export function features(n: number): Features {
@@ -61,6 +61,13 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
+/**
+ * Soldiers lost if a whole wave walked in untouched, as a share of the army.
+ * Well under 1: attackers that get through are a toll, not a wipe, so a level
+ * wears the squad down instead of flipping from "nothing lost" to "all lost".
+ */
+const LETHAL = [0.4, 0.55];
+
 /** Seconds of fire a wave gets in attack mode, from first sight to contact. */
 const ATTACK_WINDOW = 3.4;
 /** Defense enemies cross the whole field, so they move a little faster. */
@@ -88,7 +95,7 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
   // Things that must appear on the level that introduces them.
   const force = {
     mul: n === UNLOCKS.mul, buff: n === UNLOCKS.buff, grow: n === UNLOCKS.grow, moving: n === UNLOCKS.moving,
-    guard: n === UNLOCKS.guard, runner: n === UNLOCKS.runner, brute: n === UNLOCKS.brute,
+    guard: n === UNLOCKS.guard, mystery: n === UNLOCKS.mystery, runner: n === UNLOCKS.runner, brute: n === UNLOCKS.brute,
     bomber: n === UNLOCKS.bomber, barrel: n === UNLOCKS.barrel, weapon: tier < tMax && TIER_LEVELS.includes(n),
   };
 
@@ -127,6 +134,8 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
     let b: Op;
     let grow = false;
     let moving = false;
+    // Rows with one clearly good pane can swap the other for a mystery pane.
+    let open = false;
     const r = rng.next();
     if (force.grow || (f.grow && gateRows > 0 && rng.chance(0.2))) {
       force.grow = false;
@@ -145,6 +154,10 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
       // Open with a real boost so the level gets going.
       a = { t: 'add', v: gainTo(goal) };
       b = n > 1 && rng.chance(0.5) ? badOp() : { t: 'add', v: Math.max(1, Math.round(a.v * rng.range(0.25, 0.5))) };
+    } else if (force.mystery) {
+      a = goodOp(goal);
+      b = a;
+      open = true;
     } else if (f.mul && mulFits(2, goal) && r < 0.35) {
       // Close call: which one is bigger depends on the current army size.
       a = { t: 'mul', v: 2 };
@@ -153,6 +166,7 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
       // Firepower now, or bodies?
       a = buffOp();
       b = { t: 'add', v: Math.max(1, Math.round(gainTo(goal) * rng.range(0.3, 0.6))) };
+      open = true;
     } else if (f.barrel && gateRows > 1 && gateRows < rows - 1 && r < 0.54) {
       // Lesser of two evils.
       a = { t: 'add', v: -subVal(0.15, 0.4) };
@@ -161,9 +175,24 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
       // Good against merely fine.
       a = goodOp(goal);
       b = { t: 'add', v: Math.max(1, Math.round(gainTo(goal) * rng.range(0.25, 0.55))) };
+      open = true;
     } else {
       a = goodOp(goal);
       b = badOp();
+      open = true;
+    }
+    // The mystery pane: a known good thing on one side, a gamble on the other.
+    // It pays clearly more than the sure pane a bit over half the time and
+    // costs a slice of the army otherwise, so on average it is about even.
+    let mystery = false;
+    if (open && (force.mystery || (f.mystery && rng.chance(0.22)))) {
+      force.mystery = false;
+      mystery = true;
+      const sure = a.t === 'rate' || a.t === 'dmg' ? Ng * 0.5 : opValue(a, Ng) - Ng;
+      const gain = Math.max(sure, Ng * 0.3, addFloor);
+      b = rng.chance(0.55)
+        ? { t: 'add', v: Math.round(gain * rng.range(1.6, 2.1)) }
+        : { t: 'add', v: -subVal(0.1, 0.25) };
     }
     if (force.moving || (f.moving && !grow && rng.chance(0.25))) {
       force.moving = false;
@@ -178,8 +207,10 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
     const panes: PaneDef[] = moving
       ? [{ x: -1.5, w: 3, op: L, vx }, { x: 1.5, w: 3, op: R, vx }]
       : [{ x: -ROAD_HALF / 2, w: ROAD_HALF, op: L }, { x: ROAD_HALF / 2, w: ROAD_HALF, op: R }];
+    if (mystery) panes[flip ? 0 : 1].hidden = true;
 
-    let best: Op = opValue(a, Ng) >= opValue(b, Ng) ? a : b;
+    // The plan follows the pane a careful player takes: the best one in sight.
+    let best: Op = mystery || opValue(a, Ng) >= opValue(b, Ng) ? a : b;
     if (grow) {
       const need = Math.max(addFloor, goal - Ng);
       for (let i = 0; i < 2; i++) {
@@ -254,7 +285,7 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
   /** Places one group of enemies at world position `at`. Returns its depth. */
   function wave(mult: number, window: number, rush: boolean, at: number): number {
     const H = I * mult * dps() * window * (def ? 0.75 : 1);
-    const lethal = Ng * rng.range(0.9, 1.3) * mult;
+    const lethal = Ng * rng.range(LETHAL[0], LETHAL[1]) * mult;
     const count = clamp(Math.round(3 + Math.sqrt(Ng) * rng.range(1.2, 2.4)), 3, 36);
     const kinds: EnemyKind[] = [];
     let brutes = 0;
@@ -321,7 +352,7 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
     caged = true;
     force.guard = false;
     // The first cage a player meets is a little kinder.
-    const secs = (def ? rng.range(4, 5.5) : rng.range(3, 4.2)) * (n === UNLOCKS.guard ? 0.8 : 1);
+    const secs = (def ? rng.range(2.5, 3.5) : rng.range(1.6, 2.4)) * (n === UNLOCKS.guard ? 0.8 : 1);
     spawns.push({
       k: 'crate', x: rng.pick([-3.2, 3.2]), z: at, hp: dps() * focus(1.1) * secs,
       dmg: Math.max(1, Math.round(Ng * 0.25)), reward: { t: 'guard' },
@@ -392,10 +423,12 @@ export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'
   }
 
   spawns.sort((p, q) => p.z - q.z);
+  // Rough playing time, for sizing how long a guard stays.
+  const secs = (def ? waves[waves.length - 1] / DEF_SPEED + 8 : (boss$ ? boss$.stopZ : length) / RUN_SPEED) + (boss$ ? 16 : 0);
   return {
     seed, mode, n, length, spawns, waves, boss: boss$, startTier: startTier(n), maxTier: tMax,
     hpScale: 1, bossScale: 1, par: Ng,
-    guard: { hp: Math.max(6, Math.round(target * 0.14)), pow: Math.max(3, Math.round(target * 0.06)) },
+    guard: { secs: Math.round((secs / 3) * 10) / 10 },
     coinBase: 20 + 6 * n, biome: Math.floor((n - 1) / 10) + (def ? 2 : 0),
   };
 }

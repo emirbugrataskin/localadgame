@@ -34,6 +34,8 @@ export interface PaneDef {
   vx?: number;
   /** Shooting the pane raises its value: every `per` damage adds `step`, up to `max`. */
   grow?: { per: number; step: number; max: number };
+  /** A mystery pane: shown as "?" until the squad walks through it. */
+  hidden?: boolean;
 }
 
 export type Reward =
@@ -112,8 +114,8 @@ export interface LevelDef {
   bossScale: number;
   /** Soldiers a strong run ends with; used for star ratings. */
   par: number;
-  /** A freed guard on this level: losses it soaks up, and its fire in soldiers. */
-  guard: { hp: number; pow: number };
+  /** How long a guard stays at most: a third of the time the level takes. */
+  guard: { secs: number };
   coinBase: number;
   biome: number;
 }
@@ -122,8 +124,10 @@ export interface SimCfg {
   startSoldiers: number;
   dmgMul: number;
   rateMul: number;
-  /** Permanent guard upgrade level (0 = none). */
+  /** Guard upgrade level (0 = none): one guard per level, called in by the player. */
   guard?: number;
+  /** Extra enemy health on top of the level's own tuning (threat level, upgrades). */
+  hpMul?: number;
   /** Weapon tiers above the level's own starting tier. */
   tierBonus?: number;
   /** Skip event bookkeeping (used by the tuner's bot runs). */
@@ -134,16 +138,17 @@ export type SimEvent =
   | { t: 'shot'; x: number; z: number }
   | { t: 'hit'; x: number; z: number; big?: boolean; shield?: boolean }
   | { t: 'kill'; x: number; z: number; kind: EnemyKind }
-  | { t: 'gate'; x: number; z: number; op: Op; good: boolean }
+  | { t: 'gate'; x: number; z: number; op: Op; good: boolean; hidden: boolean }
   | { t: 'grow'; x: number; z: number }
   | { t: 'loss'; x: number; z: number; v: number }
   | { t: 'crate'; x: number; z: number; reward: Reward | null }
   | { t: 'boom'; x: number; z: number; radius: number }
   | { t: 'weapon'; tier: number }
   | { t: 'wave'; i: number; total: number }
-  | { t: 'guard'; x: number; z: number }
+  | { t: 'guard'; x: number; z: number; src: 'cage' | 'call' }
   | { t: 'guardHit'; x: number; z: number; v: number }
   | { t: 'guardDown'; x: number; z: number }
+  | { t: 'guardLeave'; x: number; z: number }
   | { t: 'warn'; x: number; hw: number }
   | { t: 'slam'; x: number; z: number; hw: number; hit: boolean }
   | { t: 'phase'; p: number }

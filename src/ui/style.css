@@ -104,7 +104,16 @@ svg { display: block; fill: currentColor; }
 .alarm { align-self: center; margin-top: 12px; padding: 6px 18px; font-size: calc(26px * var(--h-scale)); line-height: 1; color: #fff; background: var(--danger); animation: blink 0.28s steps(2) infinite; }
 .toast { align-self: center; margin-top: 12px; max-width: 92%; background: var(--plate); color: var(--plate-ink); padding: 8px 16px; font-size: calc(20px * var(--h-scale)); line-height: 1.05; text-align: center; box-shadow: var(--rule); animation: pop 0.25s ease-out; }
 .hint { position: absolute; left: 0; right: 0; top: 60%; text-align: center; font-size: 26px; text-shadow: 0 2px 0 rgba(0, 0, 0, 0.6); animation: sway 1.1s ease-in-out infinite; }
-.hud-bottom { margin-top: auto; display: flex; }
+.hud-bottom { margin-top: auto; display: flex; align-items: flex-end; justify-content: space-between; gap: 10px; }
+/* The guard call button sits under the right thumb. */
+.guard-btn { pointer-events: auto; min-width: 124px; padding: 10px 14px 9px; background: var(--accent); color: var(--ink); text-align: center; border-bottom: 5px solid var(--shade); display: grid; gap: 2px; animation: blink 0.7s ease-in-out infinite alternate; }
+.guard-btn b { font-size: calc(22px * var(--h-scale)); line-height: 1; }
+.guard-btn span { font-size: 13px; line-height: 1.1; font-weight: 600; }
+.guard-btn i { display: none; height: 6px; background: rgba(0, 0, 0, 0.35); }
+.guard-btn u { display: block; height: 100%; background: #ffd34d; }
+.guard-btn.active { background: var(--chrome); color: #fff; animation: none; pointer-events: none; }
+.guard-btn.active i { display: block; }
+.guard-btn.used { background: var(--chrome); color: #fff; opacity: 0.45; animation: none; pointer-events: none; }
 .weapon-pill { background: var(--chrome); padding: 6px 12px; display: flex; gap: 10px; align-items: baseline; }
 .weapon-pill b { font-size: calc(19px * var(--h-scale)); line-height: 1; color: var(--accent); }
 .weapon-pill span { opacity: 0.9; font-size: 14px; }
@@ -213,6 +222,13 @@ textarea { height: 76px; resize: none; font-size: 11px; word-break: break-all; }
 .result .stat:last-child { border: 0; }
 .result .stat b { font-family: var(--num), var(--display), var(--fallback); font-weight: 800; font-size: 24px; line-height: 1; font-variant-numeric: tabular-nums; }
 .result .stat.gain b { color: #b3261e; }
+.result .stat small { font-size: 13px; color: var(--plate-dim); margin-left: 6px; }
+.result .stat b em { font-style: normal; font-size: 13px; background: var(--danger); color: #fff; padding: 1px 6px; margin-right: 8px; vertical-align: 3px; }
+/* Threat and score, under the level number on the menu. */
+.threat { display: flex; justify-content: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.threat span { font-size: 14px; line-height: 1; padding: 5px 9px 4px; background: rgba(0, 0, 0, 0.1); color: var(--plate-ink); font-weight: 600; }
+.threat span b { font-family: var(--num), var(--display), var(--fallback); font-weight: 800; font-size: 16px; }
+.threat span.hot { background: var(--danger); color: #fff; }
 .gap { height: 10px; flex: none; }
 .stack > * + * { margin-top: 8px; }
 .loading { margin: auto; font-size: 30px; text-shadow: 0 3px 0 rgba(0, 0, 0, 0.5); }

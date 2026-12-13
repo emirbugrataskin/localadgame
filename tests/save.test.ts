@@ -10,8 +10,8 @@ describe('save transfer code', () => {
     s.up.guard = 2;
     s.mode = 'defense';
     s.seen = ['mul', 'def', 'w2'];
-    s.worlds[s.seed] = { attack: { level: 17, stars: [3, 2, 1] }, defense: { level: 6, stars: [1, 3] } };
-    s.worlds['ŞAHİN-1'] = { attack: { level: 4, stars: [3] }, defense: { level: 1, stars: [] } };
+    s.worlds[s.seed] = { attack: { level: 17, stars: [3, 2, 1], scores: [900, 0, 450], threat: 6, best: 9 }, defense: { level: 6, stars: [1, 3], scores: [], threat: -2, best: 1 } };
+    s.worlds['ŞAHİN-1'] = { attack: { level: 4, stars: [3], scores: [120], threat: 0, best: 0 }, defense: { level: 1, stars: [], scores: [], threat: 0, best: 0 } };
     const back = importCode(exportCode(s));
     expect(back).toEqual(s);
   });
@@ -37,7 +37,7 @@ describe('save transfer code', () => {
     expect(s!.up.dmg).toBe(UPGRADES.find((u) => u.id === 'dmg')!.max);
     expect(s!.up.guard).toBe(3);
     expect(s!.up.sol).toBe(0);
-    expect(s!.worlds.X).toEqual({ attack: { level: 1, stars: [3, 0, 2] }, defense: { level: 1, stars: [] } });
+    expect(s!.worlds.X).toEqual({ attack: { level: 1, stars: [3, 0, 2], scores: [], threat: 0, best: 0 }, defense: { level: 1, stars: [], scores: [], threat: 0, best: 0 } });
     expect(sanitize({ v: 3, seed: 'X' })).toBeNull();
     expect(sanitize(null)).toBeNull();
   });
@@ -49,7 +49,8 @@ describe('save transfer code', () => {
     });
     expect(s).not.toBeNull();
     expect(s!.v).toBe(2);
-    expect(s!.worlds['ESKI-1']).toEqual({ attack: { level: 16, stars: [3, 3, 2] }, defense: { level: 1, stars: [] } });
+    // Progress made before threat existed starts partway up the ladder.
+    expect(s!.worlds['ESKI-1']).toEqual({ attack: { level: 16, stars: [3, 3, 2], scores: [], threat: 5, best: 5 }, defense: { level: 1, stars: [], scores: [], threat: 0, best: 0 } });
     expect(s!.coins).toBe(320);
     expect(s!.medals).toBe(0);
     expect(s!.up).toEqual({ sol: 2, dmg: 4, rate: 1, coin: 0, guard: 0, arsenal: 0 });
