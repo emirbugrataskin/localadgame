@@ -19,21 +19,22 @@
         <canvas id="game"></canvas>
         <div id="hud" hidden>
           <div class="hud-top">
-            <button class="icon-btn" data-act="pause" aria-label="Duraklat">❚❚</button>
+            <button class="icon-btn cut" data-act="pause" aria-label="Duraklat"><i></i></button>
             <div class="hud-mid">
-              <div class="hud-level" id="hud-level"></div>
+              <div class="hud-level d"><span id="hud-level"></span><b id="hud-wave"></b></div>
               <div class="progress"><div id="hud-progress"></div></div>
             </div>
-            <div class="coin-pill"><i class="coin"></i><span id="hud-coins">0</span></div>
+            <div class="pill cut n"><i class="coin"></i><span id="hud-coins">0</span></div>
           </div>
           <div class="boss" id="hud-boss" hidden>
-            <div class="boss-name" id="hud-boss-name"></div>
-            <div class="boss-bar"><div id="hud-boss-hp"></div></div>
+            <div class="boss-name d"><span id="hud-boss-name"></span><b id="hud-boss-state"></b></div>
+            <div class="boss-bar"><div id="hud-boss-hp"></div><i></i><i></i></div>
           </div>
-          <div class="toast" id="hud-toast" hidden></div>
-          <div class="hint" id="hud-hint" hidden>◀ sürükle ▶</div>
+          <div class="alarm cut d" id="hud-alarm" hidden>Şeritten çık!</div>
+          <div class="toast cut d" id="hud-toast" hidden></div>
+          <div class="hint d" id="hud-hint" hidden>◀ sürükle ▶</div>
           <div class="hud-bottom">
-            <div class="weapon-pill"><b id="hud-weapon"></b><span id="hud-buffs"></span></div>
+            <div class="weapon-pill cut"><b class="d" id="hud-weapon"></b><span id="hud-buffs"></span></div>
           </div>
         </div>
         <div id="card" hidden></div>

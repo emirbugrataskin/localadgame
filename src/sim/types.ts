@@ -6,10 +6,17 @@ export const ROAD_HALF = 5;
 export const VIEW = 48; // how far ahead things come into existence
 export const AGGRO = 32; // distance at which idle enemies start charging
 export const RUN_SPEED = 7;
-export const HOLD_SPEED = 1.2;
+/** Defense: the squad stands still and the road carries things toward it. */
+export const DEF_SPEED = 3;
+/** Every weapon reaches everything on screen. */
+export const RANGE = 50;
 export const DT = 1 / 60;
 export const BASE_SOLDIERS = 5;
 export const MAX_SOLDIERS = 9999;
+export const MAX_GUARDS = 3;
+
+/** attack: the squad runs up the road. defense: it holds a barricade. */
+export type GameMode = 'attack' | 'defense';
 
 export type EnemyKind = 'grunt' | 'runner' | 'brute' | 'bomber' | 'boss';
 
@@ -23,13 +30,19 @@ export interface PaneDef {
   x: number;
   w: number;
   op: Op;
-  /** Lateral speed; the pane bounces between the road edges. */
+  /** Lateral speed. Panes of one gate share it and slide as one piece. */
   vx?: number;
   /** Shooting the pane raises its value: every `per` damage adds `step`, up to `max`. */
   grow?: { per: number; step: number; max: number };
 }
 
-export type Reward = { t: 'weapon' } | { t: 'soldiers'; v: number } | { t: 'coins'; v: number } | { t: 'rate'; v: number };
+export type Reward =
+  | { t: 'weapon' }
+  | { t: 'soldiers'; v: number }
+  | { t: 'coins'; v: number }
+  | { t: 'rate'; v: number }
+  /** A cage: breaking it frees a heavy ally. */
+  | { t: 'guard' };
 
 export interface GateSpawn {
   k: 'gate';
@@ -76,27 +89,31 @@ export interface BossDef {
   drain: number;
   speed: number;
   minion: { every: number; count: number; hp: number; dmg: number; kind: EnemyKind };
-}
-
-export interface SpeedSeg {
-  z0: number;
-  z1: number;
-  speed: number;
+  /** Telegraphed strike on a lane: `warn` seconds to get out, costs `frac` of the squad. */
+  slam: { every: number; warn: number; hw: number; frac: number };
+  /** Escort summoned at each new phase; the boss is shielded while it lives. */
+  elite: { count: number; hp: number; dmg: number };
 }
 
 export interface LevelDef {
   seed: string;
+  mode: GameMode;
   n: number;
   length: number;
   spawns: Spawn[];
-  segs: SpeedSeg[];
+  /** Defense: squad position at which each wave appears. */
+  waves: number[];
   boss?: BossDef;
   startTier: number;
   maxTier: number;
   /** Multiplier on all enemy health, set by the fairness tuner. */
   hpScale: number;
+  /** Multiplier on the boss's own health, tuned separately. */
+  bossScale: number;
   /** Soldiers a strong run ends with; used for star ratings. */
   par: number;
+  /** A freed guard on this level: losses it soaks up, and its fire in soldiers. */
+  guard: { hp: number; pow: number };
   coinBase: number;
   biome: number;
 }
@@ -105,13 +122,17 @@ export interface SimCfg {
   startSoldiers: number;
   dmgMul: number;
   rateMul: number;
+  /** Permanent guard upgrade level (0 = none). */
+  guard?: number;
+  /** Weapon tiers above the level's own starting tier. */
+  tierBonus?: number;
   /** Skip event bookkeeping (used by the tuner's bot runs). */
   headless?: boolean;
 }
 
 export type SimEvent =
   | { t: 'shot'; x: number; z: number }
-  | { t: 'hit'; x: number; z: number; big?: boolean }
+  | { t: 'hit'; x: number; z: number; big?: boolean; shield?: boolean }
   | { t: 'kill'; x: number; z: number; kind: EnemyKind }
   | { t: 'gate'; x: number; z: number; op: Op; good: boolean }
   | { t: 'grow'; x: number; z: number }
@@ -119,6 +140,13 @@ export type SimEvent =
   | { t: 'crate'; x: number; z: number; reward: Reward | null }
   | { t: 'boom'; x: number; z: number; radius: number }
   | { t: 'weapon'; tier: number }
-  | { t: 'hold' }
+  | { t: 'wave'; i: number; total: number }
+  | { t: 'guard'; x: number; z: number }
+  | { t: 'guardHit'; x: number; z: number; v: number }
+  | { t: 'guardDown'; x: number; z: number }
+  | { t: 'warn'; x: number; hw: number }
+  | { t: 'slam'; x: number; z: number; hw: number; hit: boolean }
+  | { t: 'phase'; p: number }
+  | { t: 'shield'; on: boolean }
   | { t: 'bossIn' }
   | { t: 'bossDead'; x: number; z: number };

@@ -1,26 +1,27 @@
 // Tuning a level takes a few bot playthroughs, so its result is remembered.
-// Only the two tuned numbers are stored; the level itself is regenerated from
-// the seed every time.
+// Only the tuned numbers are stored; the level itself is regenerated from the
+// seed every time.
 
-import type { LevelDef } from '../sim/types';
+import type { GameMode, LevelDef } from '../sim/types';
 import { GEN_VERSION, generateLevel } from './level';
 import { tuneLevel } from './tune';
 
-const mem = new Map<string, [number, number]>();
+type Tuned = [number, number, number];
+const mem = new Map<string, Tuned>();
 
-function key(seed: string, n: number): string {
-  return `lag-tune-${GEN_VERSION}-${seed}-${n}`;
+function key(seed: string, n: number, mode: GameMode): string {
+  return `lag-tune-${GEN_VERSION}-${mode[0]}-${seed}-${n}`;
 }
 
-export function getLevel(seed: string, n: number): LevelDef {
-  const k = key(seed, n);
+export function getLevel(seed: string, n: number, mode: GameMode): LevelDef {
+  const k = key(seed, n, mode);
   let hit = mem.get(k);
   if (!hit) {
     try {
       const txt = localStorage.getItem(k);
       if (txt) {
         const v = JSON.parse(txt) as unknown;
-        if (Array.isArray(v) && typeof v[0] === 'number' && typeof v[1] === 'number') hit = [v[0], v[1]];
+        if (Array.isArray(v) && v.length === 3 && v.every((x) => typeof x === 'number' && Number.isFinite(x))) hit = v as Tuned;
       }
     } catch {
       // ignore
@@ -28,12 +29,13 @@ export function getLevel(seed: string, n: number): LevelDef {
   }
   if (hit) {
     mem.set(k, hit);
-    return { ...generateLevel(seed, n), hpScale: hit[0], par: hit[1] };
+    return { ...generateLevel(seed, n, mode), hpScale: hit[0], bossScale: hit[1], par: hit[2] };
   }
-  const def = tuneLevel(generateLevel(seed, n));
-  mem.set(k, [def.hpScale, def.par]);
+  const def = tuneLevel(generateLevel(seed, n, mode));
+  hit = [def.hpScale, def.bossScale, def.par];
+  mem.set(k, hit);
   try {
-    localStorage.setItem(k, JSON.stringify([def.hpScale, def.par]));
+    localStorage.setItem(k, JSON.stringify(hit));
   } catch {
     // ignore
   }

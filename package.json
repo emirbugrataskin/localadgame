@@ -19,6 +19,11 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@fontsource/big-shoulders-display": "^5.3.1",
+    "@fontsource/big-shoulders-stencil-display": "^5.3.1",
+    "@fontsource/grenze": "^5.3.1",
+    "@fontsource/grenze-gotisch": "^5.3.1",
+    "@fontsource/saira-condensed": "^5.3.1",
     "qrcode-generator": "^2.0.4"
   }
 }

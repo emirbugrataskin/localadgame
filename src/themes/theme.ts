@@ -23,7 +23,11 @@ export interface UnitStyle {
   weapon: 'gun' | 'staff';
 }
 
+/** Which drawing routine builds the creature; each has its own silhouette. */
+export type CreatureShape = 'goblin' | 'zombie' | 'hound' | 'hulk' | 'lord';
+
 export interface CreatureStyle {
+  shape: CreatureShape;
   body: string;
   dark: string;
   belly: string;
@@ -39,6 +43,24 @@ export interface CreatureStyle {
   crown?: string;
   bomb?: string;
   rags?: string;
+  /** Clothing: a zombie's shirt, a hulk's trousers, a lord's cape. */
+  cloth?: string;
+  hair?: string;
+  /** Zombie: wears a sealed suit; this is the visor colour. */
+  mask?: string;
+  /** Hound: carries a small rider of this colour. */
+  rider?: string;
+  glow?: string;
+  club?: string;
+}
+
+/** The heavy ally. Seen from behind, like the squad. */
+export interface GuardStyle {
+  kind: 'heavy' | 'golem';
+  body: string;
+  dark: string;
+  accent: string;
+  glow: string;
 }
 
 export interface DecorSpec {
@@ -84,12 +106,27 @@ export interface Theme {
   id: string;
   name: string;
   desc: string;
-  ui: { accent: string; accent2: string; ink: string };
+  ui: {
+    accent: string;
+    accent2: string;
+    ink: string;
+    /** CSS font families: headings and in-game numbers, and running text. */
+    display: string;
+    text: string;
+    /** Face for figures on gates and counters; must be unmistakable at a glance. */
+    num: string;
+    /** Set in-game labels in capitals (blackletter is unreadable that way). */
+    caps: boolean;
+  };
   unitsName: string;
+  guardName: string;
   enemyNames: Record<EnemyKind, string>;
   weapons: WeaponSkin[];
   unit: UnitStyle;
   enemies: Record<EnemyKind, CreatureStyle>;
+  guard: GuardStyle;
+  /** The wall the squad holds in defense mode. */
+  barricade: { kind: 'sandbag' | 'palisade'; c1: string; c2: string; c3: string };
   crate: { kind: 'box' | 'chest'; c1: string; c2: string; c3: string };
   barrel: { kind: 'barrel' | 'potion'; c1: string; c2: string; c3: string };
   biomes: Biome[];

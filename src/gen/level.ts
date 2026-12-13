@@ -1,4 +1,4 @@
-// Level generator: level = f(world seed, level number).
+// Level generator: level = f(world seed, game mode, level number).
 //
 // Randomness only decides *how* a level's threat budget is spent. The budget
 // itself follows a curve, and every threat is sized against the army a player
@@ -7,21 +7,21 @@
 import { Rng, hashStr, mix } from '../core/rng';
 import { opValue } from '../sim/sim';
 import {
-  BASE_SOLDIERS, HOLD_SPEED, ROAD_HALF, VIEW,
-  type BossDef, type EnemyKind, type LevelDef, type Op, type PaneDef, type Reward, type Spawn, type SpeedSeg,
+  BASE_SOLDIERS, DEF_SPEED, ROAD_HALF, VIEW,
+  type BossDef, type EnemyKind, type GameMode, type LevelDef, type Op, type PaneDef, type Reward, type Spawn,
 } from '../sim/types';
 import { FIRE_HALF, WEAPON_EST } from '../sim/weapons';
 
 /** Bump when generation changes, so cached tuning results are not reused. */
-export const GEN_VERSION = 1;
+export const GEN_VERSION = 2;
 
 export interface Features {
   sub: boolean; crate: boolean; runner: boolean; mul: boolean; barrel: boolean; buff: boolean;
-  hold: boolean; brute: boolean; mul3: boolean; grow: boolean; moving: boolean; bomber: boolean;
+  brute: boolean; guard: boolean; mul3: boolean; grow: boolean; moving: boolean; bomber: boolean;
 }
 
 export const UNLOCKS = {
-  sub: 2, crate: 2, runner: 3, mul: 4, barrel: 6, buff: 6, hold: 7, brute: 8, mul3: 10, grow: 11, moving: 14, bomber: 16,
+  sub: 2, crate: 2, runner: 3, mul: 4, barrel: 6, buff: 6, brute: 8, guard: 9, mul3: 10, grow: 11, moving: 14, bomber: 16,
 } as const;
 
 export function features(n: number): Features {
@@ -61,13 +61,19 @@ function clamp(v: number, lo: number, hi: number): number {
   return v < lo ? lo : v > hi ? hi : v;
 }
 
-export function generateLevel(seed: string, n: number): LevelDef {
-  const rng = new Rng(mix(hashStr(seed), n));
+/** Seconds of fire a wave gets in attack mode, from first sight to contact. */
+const ATTACK_WINDOW = 3.4;
+/** Defense enemies cross the whole field, so they move a little faster. */
+const DEF_RUSH = 1.25;
+
+export function generateLevel(seed: string, n: number, mode: GameMode = 'attack'): LevelDef {
+  const def = mode === 'defense';
+  const rng = new Rng(mix(hashStr(seed), def ? n + 500009 : n));
   const f = features(n);
   const boss = isBossLevel(n);
   const I = intensity(n);
   const spawns: Spawn[] = [];
-  const segs: SpeedSeg[] = [];
+  const waves: number[] = [];
   const tMax = maxTier(n);
 
   let z = 22;
@@ -75,14 +81,14 @@ export function generateLevel(seed: string, n: number): LevelDef {
   let tier = startTier(n);
   let buff = 1;
   let weaponCrates = 0;
-  let holds = 0;
+  let caged = false;
   let gateRows = 0;
   const dps = (): number => Ng * WEAPON_EST[tier - 1] * buff;
 
   // Things that must appear on the level that introduces them.
   const force = {
     mul: n === UNLOCKS.mul, buff: n === UNLOCKS.buff, grow: n === UNLOCKS.grow, moving: n === UNLOCKS.moving,
-    hold: n === UNLOCKS.hold, runner: n === UNLOCKS.runner, brute: n === UNLOCKS.brute,
+    guard: n === UNLOCKS.guard, runner: n === UNLOCKS.runner, brute: n === UNLOCKS.brute,
     bomber: n === UNLOCKS.bomber, barrel: n === UNLOCKS.barrel, weapon: tier < tMax && TIER_LEVELS.includes(n),
   };
 
@@ -167,8 +173,10 @@ export function generateLevel(seed: string, n: number): LevelDef {
     const flip = rng.chance(0.5);
     const L = flip ? b : a;
     const R = flip ? a : b;
+    // A moving gate is narrower than the road and slides as one piece.
+    const vx = rng.range(2, 3.4) * (rng.chance(0.5) ? 1 : -1);
     const panes: PaneDef[] = moving
-      ? [{ x: -1.6, w: 3.4, op: L, vx: -rng.range(2, 3.4) }, { x: 1.6, w: 3.4, op: R, vx: rng.range(2, 3.4) }]
+      ? [{ x: -1.5, w: 3, op: L, vx }, { x: 1.5, w: 3, op: R, vx }]
       : [{ x: -ROAD_HALF / 2, w: ROAD_HALF, op: L }, { x: ROAD_HALF / 2, w: ROAD_HALF, op: R }];
 
     let best: Op = opValue(a, Ng) >= opValue(b, Ng) ? a : b;
@@ -179,8 +187,10 @@ export function generateLevel(seed: string, n: number): LevelDef {
         const max = Math.max(addFloor, Math.round(need * (i === 0 ? rng.range(1.1, 1.5) : rng.range(0.5, 0.9))));
         const span = max - p.op.v;
         const step = Math.max(1, Math.round(span / 24));
-        // Reaching the cap takes a couple of seconds of fire on that pane.
-        p.grow = { per: (dps() * rng.range(1.2, 1.8) * step) / span, step, max };
+        // Reaching the cap takes a few seconds of fire on that pane; in defense
+        // the gate is in view much longer, so it asks for more.
+        const secs = def ? rng.range(3, 5) : rng.range(1.2, 1.8);
+        p.grow = { per: (dps() * secs * step) / span, step, max };
       }
       if (rng.chance(0.5)) {
         const g0 = panes[0].grow;
@@ -190,7 +200,7 @@ export function generateLevel(seed: string, n: number): LevelDef {
       const top = panes[0].grow!.max >= panes[1].grow!.max ? panes[0] : panes[1];
       best = { t: 'add', v: Math.round(top.op.v + (top.grow!.max - top.op.v) * 0.7) };
       // Leave room to shoot at the panes before reaching them.
-      z += 10;
+      if (!def) z += 10;
     }
     spawns.push({ k: 'gate', z, panes });
     switch (best.t) {
@@ -243,7 +253,7 @@ export function generateLevel(seed: string, n: number): LevelDef {
 
   /** Places one group of enemies at world position `at`. Returns its depth. */
   function wave(mult: number, window: number, rush: boolean, at: number): number {
-    const H = I * mult * dps() * window;
+    const H = I * mult * dps() * window * (def ? 0.75 : 1);
     const lethal = Ng * rng.range(0.9, 1.3) * mult;
     const count = clamp(Math.round(3 + Math.sqrt(Ng) * rng.range(1.2, 2.4)), 3, 36);
     const kinds: EnemyKind[] = [];
@@ -270,14 +280,16 @@ export function generateLevel(seed: string, n: number): LevelDef {
       if (pts[i].dz > depth) depth = pts[i].dz;
       spawns.push({
         k: 'enemy', kind: k, x: pts[i].x, z: at + pts[i].dz, hp,
-        dmg: Math.max(1, Math.round(lethal * share)), speed: SPEED[k] * rng.range(0.9, 1.1),
+        dmg: Math.max(1, Math.round(lethal * share)), speed: SPEED[k] * rng.range(0.9, 1.1) * (def ? DEF_RUSH : 1),
         rush: rush || undefined, blast: k === 'bomber' ? hp * 1.5 : undefined,
       });
     }
-    if (!rush && (force.barrel || (f.barrel && rng.chance(0.3)))) {
+    if (force.barrel || (f.barrel && rng.chance(0.3))) {
       force.barrel = false;
       const p = pts[rng.int(0, count - 1)];
-      spawns.push({ k: 'barrel', x: p.x, z: at + p.dz - 1.4, hp: dps() * focus(0.6) * 0.3, blast: (H / count) * 2, radius: 3.2 });
+      // Attack: among the waiting pack. Defense: mid-field, on the wave's path.
+      const bz = def ? at - rng.range(18, 28) : at + p.dz - 1.4;
+      spawns.push({ k: 'barrel', x: p.x, z: bz, hp: dps() * focus(0.6) * 0.3, blast: (H / count) * 2, radius: 3.2 });
     }
     Ng = Math.max(1, Ng - Math.round(Ng * 0.1 * I));
     return depth;
@@ -304,55 +316,86 @@ export function generateLevel(seed: string, n: number): LevelDef {
     else if (reward.t === 'rate') buff *= 1.2;
   }
 
-  function hold(): void {
-    const T = rng.range(10, 15);
-    const z0 = z;
-    const z1 = z0 + HOLD_SPEED * T;
-    segs.push({ z0, z1, speed: HOLD_SPEED });
-    const iv = rng.range(2.6, 3.8);
-    for (let t = 0.4; t < T - 2.5; t += iv) {
-      wave(0.8, iv, true, z0 + HOLD_SPEED * t + VIEW);
-    }
-    if (f.crate && rng.chance(0.6)) crate(z0 + 13, false);
-    holds++;
-    z = z1 + 16;
+  /** A caged heavy ally. Much tougher than a crate: freeing it means giving up fire on the wave. */
+  function cage(at: number): void {
+    caged = true;
+    force.guard = false;
+    // The first cage a player meets is a little kinder.
+    const secs = (def ? rng.range(4, 5.5) : rng.range(3, 4.2)) * (n === UNLOCKS.guard ? 0.8 : 1);
+    spawns.push({
+      k: 'crate', x: rng.pick([-3.2, 3.2]), z: at, hp: dps() * focus(1.1) * secs,
+      dmg: Math.max(1, Math.round(Ng * 0.25)), reward: { t: 'guard' },
+    });
   }
+  const wantCage = (i: number): boolean => (force.guard && i >= 1) || (f.guard && !caged && i >= 2 && i < rows - 1 && rng.chance(0.14));
 
-  for (let i = 0; i < rows; i++) {
-    gateRow();
-    if (i > 0 && f.crate && (force.weapon || rng.chance(0.35))) {
-      crate(z, true);
-      z += 15 + rng.range(0, 4);
-    }
-    if (force.hold || (f.hold && i > 0 && holds < (n >= 20 ? 2 : 1) && rng.chance(0.25))) {
-      force.hold = false;
-      hold();
-    } else {
-      z += wave(1, 2.6, false, z) + 15 + rng.range(0, 5);
-      if (n >= 9 && rng.chance(0.25)) z += wave(0.8, 2.6, false, z) + 15 + rng.range(0, 5);
-    }
-  }
-
-  let bossDef: BossDef | undefined;
-  let length: number;
-  if (boss) {
-    const stopZ = z + 6;
-    bossDef = {
-      stopZ, z: stopZ + 30, hp: I * dps() * focus(2) * 10, drain: Math.max(2, Ng * 0.6), speed: SPEED.boss,
+  function bossDef(stopZ: number): BossDef {
+    // The boss walks in from 30 away; `T` is roughly how long that takes.
+    const T = rng.range(26, 32);
+    return {
+      stopZ, z: stopZ + 30, hp: dps() * focus(2) * T * 0.55, drain: Math.max(2, Ng * 0.3), speed: 27.4 / T,
       minion: {
-        every: rng.range(2.8, 3.6), count: clamp(2 + Math.floor(Math.sqrt(Ng) / 1.5), 2, 8),
+        every: rng.range(2.6, 3.4), count: clamp(2 + Math.floor(Math.sqrt(Ng) / 1.5), 2, 8),
         hp: dps() * 0.12, dmg: Math.max(1, Math.round(Ng * 0.04)), kind: f.runner && rng.chance(0.4) ? 'runner' : 'grunt',
       },
+      slam: { every: rng.range(4.2, 5.2), warn: n >= 20 ? 1 : 1.15, hw: 2.2, frac: 0.2 },
+      elite: { count: n >= 15 ? 3 : 2, hp: dps() * focus(0.95) * 1.3, dmg: Math.max(1, Math.round(Ng * 0.12)) },
     };
-    length = stopZ + 12;
+  }
+
+  let boss$: BossDef | undefined;
+  let length: number;
+  if (def) {
+    // Defense: everything is laid out by the squad position ("belt position")
+    // at which it shows up. One row = a gate, a wave, and sometimes a drop.
+    let a = 3;
+    for (let i = 0; i < rows; i++) {
+      const iv = rng.range(6.5, 8.5);
+      z = a + 8;
+      gateRow();
+      waves.push(a);
+      wave(i === rows - 1 ? 1.5 : 1, iv, true, a + VIEW);
+      // Drops are reached a little after the row's gate.
+      if (i > 0 && f.crate && (force.weapon || rng.chance(0.35))) crate(a + 14, true);
+      else if (wantCage(i)) cage(a + 14);
+      a += DEF_SPEED * iv;
+    }
+    const last = waves[waves.length - 1];
+    if (boss) {
+      boss$ = bossDef(last + DEF_SPEED * 9);
+      length = boss$.stopZ + 12;
+    } else {
+      length = last + DEF_SPEED * 18;
+    }
   } else {
-    z += wave(1.35, 2.6, false, z);
-    length = z + 14;
+    for (let i = 0; i < rows; i++) {
+      gateRow();
+      if (i > 0 && f.crate && (force.weapon || rng.chance(0.35))) {
+        crate(z, true);
+        z += 15 + rng.range(0, 4);
+      }
+      if (wantCage(i)) {
+        // The cage stands at the head of the next pack.
+        cage(z);
+        z += 3;
+      }
+      z += wave(1, ATTACK_WINDOW, false, z) + 15 + rng.range(0, 5);
+      if (n >= 9 && rng.chance(0.3)) z += wave(0.8, ATTACK_WINDOW, false, z) + 15 + rng.range(0, 5);
+    }
+    if (boss) {
+      boss$ = bossDef(z + 6);
+      length = boss$.stopZ + 12;
+    } else {
+      z += wave(1.35, ATTACK_WINDOW, false, z);
+      length = z + 14;
+    }
   }
 
   spawns.sort((p, q) => p.z - q.z);
   return {
-    seed, n, length, spawns, segs, boss: bossDef, startTier: startTier(n), maxTier: tMax,
-    hpScale: 1, par: Ng, coinBase: 20 + 6 * n, biome: Math.floor((n - 1) / 10),
+    seed, mode, n, length, spawns, waves, boss: boss$, startTier: startTier(n), maxTier: tMax,
+    hpScale: 1, bossScale: 1, par: Ng,
+    guard: { hp: Math.max(6, Math.round(target * 0.14)), pow: Math.max(3, Math.round(target * 0.06)) },
+    coinBase: 20 + 6 * n, biome: Math.floor((n - 1) / 10) + (def ? 2 : 0),
   };
 }
