@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#10141c" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Reklamsız" />
+    <meta name="description" content="Reklamdaki koşu-ateş oyunu. Reklamsız, internetsiz, cihazında." />
+    <link rel="icon" type="image/png" href="./icon-192.png" />
+    <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+    <title>Reklamsız</title>
+  </head>
+  <body>
+    <div id="app">
+      <div id="stage">
+        <canvas id="game"></canvas>
+        <div id="hud" hidden>
+          <div class="hud-top">
+            <button class="icon-btn" data-act="pause" aria-label="Duraklat">❚❚</button>
+            <div class="hud-mid">
+              <div class="hud-level" id="hud-level"></div>
+              <div class="progress"><div id="hud-progress"></div></div>
+            </div>
+            <div class="coin-pill"><i class="coin"></i><span id="hud-coins">0</span></div>
+          </div>
+          <div class="boss" id="hud-boss" hidden>
+            <div class="boss-name" id="hud-boss-name"></div>
+            <div class="boss-bar"><div id="hud-boss-hp"></div></div>
+          </div>
+          <div class="toast" id="hud-toast" hidden></div>
+          <div class="hint" id="hud-hint" hidden>◀ sürükle ▶</div>
+          <div class="hud-bottom">
+            <div class="weapon-pill"><b id="hud-weapon"></b><span id="hud-buffs"></span></div>
+          </div>
+        </div>
+        <div id="card" hidden></div>
+        <div id="screen" hidden></div>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
